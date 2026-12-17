@@ -20,7 +20,7 @@ export const THEME_OPTIONS = [
 // Page background per resolved scheme — what the theme-color meta advertises
 // to the browser chrome. Must match --bg in index.css and the pre-paint
 // colors in index.html; theme.test.js checks all three agree.
-export const THEME_COLORS = { light: "#f1efe5", dark: "#131210" };
+export const THEME_COLORS = { light: "#ffffff", dark: "#121212" };
 
 // The stored value → a preference. Anything that isn't one of the two
 // overrides (missing, corrupt, a value a future build might write) means

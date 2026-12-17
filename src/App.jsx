@@ -1189,7 +1189,7 @@ export default function ConnectionsOrganizer() {
                       const revealDelay = Math.min(idx * 22, 330);
 
                       // Precedence mirrors the original: locked fill wins over the
-                      // selected (picked-up) state; flashing only deepens a locked
+                      // selected (picked-up) state; flashing briefly adds a locked
                       // tile's glow. A carried tile reads as picked up, because it
                       // is — the fill a tap gives, on a ring of its own (below).
                       // A drop target keeps its resting fill and takes only a
@@ -1202,7 +1202,9 @@ export default function ConnectionsOrganizer() {
                       // vars so the board tracks the light/dark theme
                       // automatically — and forced colours, where index.css
                       // points the --selected-* tokens at system colours.
-                      let bg, fg, borderColor, boxShadow;
+                      let bg = "var(--tile-bg)";
+                      let fg = "var(--tile-text)";
+                      let boxShadow = "none";
                       // Which of the looks below index.css's forced-colours
                       // block has to reach: the --selected-* fill, and the
                       // drop target's ring (.tile-selected / .tile-target).
@@ -1210,10 +1212,9 @@ export default function ConnectionsOrganizer() {
                       if (locked) {
                         bg = color.bg;
                         fg = color.text;
-                        borderColor = "transparent";
-                        boxShadow = flashing
-                          ? `0 0 0 1px ${color.bg}, 0 8px 26px ${color.glow}, 0 0 32px ${color.glow}`
-                          : `0 2px 8px ${color.glow}`;
+                        if (flashing) {
+                          boxShadow = `0 0 0 1px ${color.bg}, 0 8px 26px ${color.glow}, 0 0 32px ${color.glow}`;
+                        }
                       } else if (isDragging || (isSeeded && isArriving)) {
                         // The seed frame wears the last held frame's looks as
                         // well as its positions: the arriving tile stands in
@@ -1226,7 +1227,6 @@ export default function ConnectionsOrganizer() {
                         // so `selected` is already null there.
                         bg = "var(--selected-bg)";
                         fg = "var(--selected-text)";
-                        borderColor = "transparent";
                         // Same picked-up fill as a tap selection, but ringed in
                         // the CONTRASTING token rather than in its own color:
                         // the tile it's hovering is ringed in --selected-ring,
@@ -1238,22 +1238,13 @@ export default function ConnectionsOrganizer() {
                       } else if (isSelected) {
                         bg = "var(--selected-bg)";
                         fg = "var(--selected-text)";
-                        borderColor = "transparent";
                         boxShadow = "0 0 0 2.5px var(--selected-ring), var(--selected-shadow)";
                         selectedFill = true;
                       } else if (isDropTarget || (isSeeded && isDisplaced)) {
                         // …and the displaced tile stands in for the drop
                         // target, ring and all.
-                        bg = "var(--tile-bg)";
-                        fg = "var(--tile-text)";
-                        borderColor = "transparent";
-                        boxShadow = "0 0 0 3px var(--selected-ring), var(--tile-shadow)";
+                        boxShadow = "0 0 0 3px var(--selected-ring)";
                         targetRing = true;
-                      } else {
-                        bg = "var(--tile-bg)";
-                        fg = "var(--tile-text)";
-                        borderColor = "var(--tile-border)";
-                        boxShadow = "var(--tile-shadow)";
                       }
                       // Selected tiles lift (you "pick them up"); a dragged tile
                       // follows the pointer; the partner tile tucks during the
@@ -1324,7 +1315,6 @@ export default function ConnectionsOrganizer() {
                               ...styles.tile,
                               background: bg,
                               color: fg,
-                              borderColor,
                               // fontSize is owned by fitTileFonts (measured
                               // against the tile), not React, so it isn't
                               // reset on re-render.
