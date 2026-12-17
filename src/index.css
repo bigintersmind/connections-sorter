@@ -32,85 +32,116 @@
   --r-md: 12px;
   --r-lg: 16px;
 
-  /* index.html and src/theme.js mirror --bg for the first paint and browser
-     chrome. The fallback also copies the text colours, and DESIGN.md records
-     the palette. theme.test.js checks the copies against these tokens. */
-  --bg: #ffffff;
-  --bg-2: #f2f2f2;
+  /* The page pair. --bg is hand-copied in four places that can't read this
+     file: the theme-color meta, the pre-paint script and the fallback <style>
+     in index.html, and THEME_COLORS in src/theme.js — and that fallback also
+     mirrors --text, --text-soft and --text-muted, while DESIGN.md's
+     frontmatter mirrors the whole palette. (--bg-2 is copied nowhere; it sits
+     here because the two are the page's pair.) theme.test.js pins every copy
+     to these. */
+  --bg: #f1efe5;
+  --bg-2: #faf8f1;
+
   --surface: #ffffff;
 
-  /* Connections keeps light tiles and dark words in both schemes. */
-  --tile-bg: #eeeee5;
-  --tile-text: #121212;
+  --tile-bg: #ffffff;
+  --tile-text: #1b1813;
+  --tile-border: #e7e3d6;
+  --tile-shadow: 0 1px 2px rgba(40, 37, 26, 0.06), 0 3px 10px rgba(40, 37, 26, 0.05);
 
-  --text: #121212;
-  --text-soft: #464646;
-  --text-muted: #59594e;
-  /* Decoration and disabled controls only. */
-  --text-faint: #8b8b8b;
+  --text: #1b1813;
+  --text-soft: #565347;
+  --text-muted: #6c695b;
+  /* Below 4.5:1 everywhere in light and on --surface in dark, and only just
+     over the line on the dark page (4.53:1) — so decoration and disabled
+     states only, never running text. */
+  --text-faint: #918d7c;
 
-  --border: #dedede;
-  --border-strong: #bdbdbd;
-  /* A field's edge needs 3:1 against both the page and its fill. */
-  --input-border: #808080;
-  /* An unlocked row shows a tint of its pastel over the page. The lower
-     dark tint keeps the name and open padlock legible (theme.test.js). */
+  --border: #e6e2d5;
+  --border-strong: #d6d1c1;
+  /* The boundary of a field you can type in, at 3:1 against both the page and
+     the field's own fill (WCAG 1.4.11) — `--border` and `--border-strong` are
+     hairlines and bordered-button edges, never a field's. */
+  --input-border: #8a8677;
+  /* How much of its pastel a row's lock line wears while the row is
+     unlocked: a tint that names the row without claiming it is locked (the
+     full pastel means that). .row-line mixes it with transparent, so it sits
+     over the page's glow like any other translucent fill. Lower in dark: the
+     four pastels are all light, and over near-black a stronger mix goes
+     muddy and costs the name its 4.5:1 — theme.test.js recomputes --text-soft
+     on each tint, over both --bg and --bg-2, in both schemes, and the open
+     padlock's --text-muted on the same tints at 3:1 (an icon, not text, but
+     with the edge it carries the button's affordance). In light the name
+     binds: purple over --bg is the tightest, 4.86:1 at 36%, and its floor
+     allows about 45% here. In dark the name's floor alone would allow about
+     27% (yellow over --bg-2, 4.98:1 at 24%), but the padlock binds first, at
+     3.07:1 on that same tint, and its 3:1 caps dark at about 24.6% — so dark
+     sits at its ceiling, not just close to it. The body::before grain isn't in
+     that model and eats a little of the dark margin, so don't tune either
+     value up to the computed edge. */
   --row-tint: 36%;
 
-  --selected-bg: #59594e;
-  --selected-text: #ffffff;
-  --selected-ring: #59594e;
-  --selected-shadow: 0 5px 12px rgba(0, 0, 0, 0.16);
+  --selected-bg: #29251e;
+  --selected-text: #fbfaf4;
+  --selected-ring: #29251e;
+  --selected-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
 
-  --primary: #121212;
-  --primary-text: #ffffff;
-  --primary-hover: #333333;
+  --primary: #221f18;
+  --primary-text: #fbfaf4;
+  --primary-hover: #36322a;
 
   --input-bg: #ffffff;
-  --focus-ring: #121212;
+  --focus-ring: #1b1813;
 
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
-  --card-shadow-hover: 0 4px 10px rgba(0, 0, 0, 0.09), 0 14px 30px rgba(0, 0, 0, 0.10);
+  --card-shadow: 0 1px 2px rgba(40, 37, 26, 0.04), 0 4px 16px rgba(40, 37, 26, 0.05);
+  --card-shadow-hover: 0 4px 10px rgba(40, 37, 26, 0.09), 0 14px 30px rgba(40, 37, 26, 0.10);
 
   --error-bg: #fbf1ef;
+  /* 5.1:1 on --error-bg (and 5.6:1 on --surface, where the sheet's Reset item
+     uses it). The old #c0473b landed on 4.50:1 exactly — no margin at all for
+     a later nudge of either color. */
   --error-text: #b53f33;
 
-  --backdrop: rgba(0, 0, 0, 0.34);
+  /* Dimmer behind the overflow sheet and the "how this works" dialog. */
+  --backdrop: rgba(28, 25, 18, 0.34);
 
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #121212;
-  --bg-2: #2b2b2b;
-  --surface: #1e1e1e;
+  --bg: #131210;
+  --bg-2: #1c1a15;
 
-  --tile-bg: #cecfc0;
-  --tile-text: #121212;
+  --surface: #211f19;
 
-  --text: #f8f8f8;
-  --text-soft: #cdcdcd;
-  --text-muted: #a39f95;
-  --text-faint: #8b8b8b;
+  --tile-bg: #2b2820;
+  --tile-text: #f2f0e6;
+  --tile-border: #393528;
+  --tile-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 3px 12px rgba(0, 0, 0, 0.35);
 
-  --border: #424242;
-  --border-strong: #555555;
-  --input-border: #878787;
+  --text: #f2f0e6;
+  --text-soft: #c4c1b4;
+  --text-muted: #9a978a;
+  --text-faint: #807d6f;
+
+  --border: #322f27;
+  --border-strong: #433f33;
+  --input-border: #706b5a;
   --row-tint: 24%;
 
-  /* Lift the charcoal just enough to clear 3:1 against the dark switcher
-     and the light tiles. The carried tile still has a white ring. */
-  --selected-bg: #6b6a60;
-  --selected-text: #ffffff;
-  --selected-ring: #6b6a60;
-  --selected-shadow: 0 5px 12px rgba(0, 0, 0, 0.45);
+  --selected-bg: #f2f0e6;
+  --selected-text: #1b1813;
+  --selected-ring: #f2f0e6;
+  /* A heavier drop on dark so the picked-up tile reads as lifted against the
+     near-black board (a soft shadow alone is nearly invisible there). */
+  --selected-shadow: 0 13px 30px rgba(0, 0, 0, 0.62);
 
-  --primary: #f8f8f8;
-  --primary-text: #121212;
-  --primary-hover: #dedede;
+  --primary: #f2f0e6;
+  --primary-text: #1b1813;
+  --primary-hover: #ffffff;
 
-  --input-bg: #1e1e1e;
-  --focus-ring: #f8f8f8;
+  --input-bg: #1b1914;
+  --focus-ring: #f2f0e6;
 
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 18px rgba(0, 0, 0, 0.35);
   --card-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.5), 0 16px 34px rgba(0, 0, 0, 0.45);
@@ -133,13 +164,31 @@ html, body, #root {
 
 body {
   background-color: var(--bg);
+  /* Soft overhead glow rather than a flat fill — gives the page depth without
+     drawing attention to itself. Fixed so it doesn't slide on scroll. */
+  background-image: radial-gradient(135% 105% at 50% -25%, var(--bg-2) 0%, var(--bg) 55%);
+  background-attachment: fixed;
   color: var(--text);
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Whisper-faint paper grain over the whole page for warmth. Sits behind the
+   app (#root is raised) and ignores pointer events. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
 #root {
+  position: relative;
+  z-index: 1;
   /* dvh so a collapsing mobile toolbar can't leave the page short; the vh
      fallback is for pre-2022 engines (the build's minifier already drops it). */
   min-height: 100vh;
@@ -197,9 +246,11 @@ body {
    edge. Everything inside reads the locked state off the button's own
    aria-pressed, so there is one source for it.
 
-   Unlocked, the bar wears the pastel at --row-tint over the page, behind
-   a --border-strong edge. Locking fills the bar and edge with the same
-   pastel as the tiles, closes the padlock and bolds the name. */
+   Unlocked, the bar wears the pastel at --row-tint — mixed with transparent,
+   so it sits over the page's glow like any other translucent fill — behind a
+   --border-strong edge, the edge of a bordered button. Locked, fill and edge
+   both take the full pastel, which with the padlock closing, the name's weight
+   stepping up and the tiles turning is the whole visual of "locked". */
 .row-line {
   display: flex;
   align-items: center;
@@ -241,7 +292,7 @@ body {
   line-height: 1;
   transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
-/* A hover anywhere on the bar strengthens its edge and highlights the lock
+/* A hover anywhere on the bar darkens its edge and lights the padlock's cell
    — the cue, on a pointer device, that the name is part of the same control. */
 @media (hover: hover) {
   .row-line:hover { border-color: var(--text-faint); }
@@ -301,9 +352,9 @@ body {
 .small-btn {
   min-height: 36px;
   padding: 7px 12px;
-  background: var(--bg);
+  background: var(--surface);
   color: var(--text);
-  border: 1px solid currentColor;
+  border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   font-family: var(--font);
   font-size: var(--fs-sm);
@@ -328,16 +379,19 @@ body {
 .icon-after { margin-left: 0.3em; }
 /* The manual screen's Load-Puzzle / Back pair. Only their colors are
    here (layout is inline in App.jsx's styles.btnPrimary / btnSecondary),
-   so the :hover rules below can change their fills. */
+   because an inline `background` *or* `border` outranks the :hover rules
+   below — which is exactly how both hovers used to change nothing: the
+   primary's inline fill hid its hover, and Back's inline `border` shorthand
+   outranked the edge its hover set. */
 .btn-primary {
   background: var(--primary);
   color: var(--primary-text);
   border: none;
 }
 .btn-secondary {
-  background: var(--bg);
+  background: var(--surface);
   color: var(--text);
-  border: 1px solid currentColor;
+  border: 1px solid var(--border-strong);
 }
 /* The footer's official-game link rests without an underline. Set here, not
    inline in styles.footerLink, for the same reason as the buttons above: an
@@ -345,8 +399,17 @@ body {
 .footer-link { text-decoration: none; }
 @media (hover: hover) {
   .btn-primary:not(:disabled):hover { background: var(--primary-hover); }
+  /* Shuffle, the overflow trigger, Retry and Back all rest on --border-strong,
+     so the old hover re-set the border they already had and nothing moved
+     (and Back's inline `border` shorthand outranked the rule outright — see
+     .btn-secondary).
+     Tint the fill and darken the edge instead — --text-faint is allowed here
+     because a hover border is decoration, not text or a state. */
   .btn-secondary:not(:disabled):hover,
-  .small-btn:not(:disabled):hover { background: var(--bg-2); }
+  .small-btn:not(:disabled):hover {
+    background: var(--bg-2);
+    border-color: var(--text-faint);
+  }
   .ghost-btn:not([aria-disabled="true"]):hover { color: var(--text); }
   .footer-link:hover { text-decoration: underline; }
 }
@@ -719,7 +782,8 @@ textarea:focus-visible {
   font-weight: 600;
   color: var(--text);
 }
-/* Use the page colour inside the Appearance switcher. */
+/* The pill sits on the sheet's own surface here, not the page, so give it
+   the page tone to keep the inset look it has in the header. */
 .sheet-row .segs { background: var(--bg); }
 @media (hover: hover) {
   .sheet-item:not(:disabled):hover { background: var(--bg-2); }

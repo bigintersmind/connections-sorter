@@ -1,50 +1,52 @@
 ---
 name: Connections Sorter
-description: A scratchpad for NYT Connections with dark words on light tiles in both themes and four pastel rows for sorting.
+description: A warm-paper scratchpad for the NYT Connections puzzle, set in the Franklin the Times uses, where the four puzzle pastels are the only colour.
 colors:
-  bg: "#ffffff"
-  bg-2: "#f2f2f2"
+  bg: "#f1efe5"
+  bg-2: "#faf8f1"
   surface: "#ffffff"
-  tile-bg: "#eeeee5"
-  tile-text: "#121212"
-  text: "#121212"
-  text-soft: "#464646"
-  text-muted: "#59594e"
-  text-faint: "#8b8b8b"
-  border: "#dedede"
-  border-strong: "#bdbdbd"
-  input-border: "#808080"
-  selected-bg: "#59594e"
-  selected-text: "#ffffff"
-  selected-ring: "#59594e"
-  primary: "#121212"
-  primary-text: "#ffffff"
-  primary-hover: "#333333"
+  tile-bg: "#ffffff"
+  tile-text: "#1b1813"
+  tile-border: "#e7e3d6"
+  text: "#1b1813"
+  text-soft: "#565347"
+  text-muted: "#6c695b"
+  text-faint: "#918d7c"
+  border: "#e6e2d5"
+  border-strong: "#d6d1c1"
+  input-border: "#8a8677"
   input-bg: "#ffffff"
-  focus-ring: "#121212"
+  selected-bg: "#29251e"
+  selected-text: "#fbfaf4"
+  selected-ring: "#29251e"
+  primary: "#221f18"
+  primary-text: "#fbfaf4"
+  primary-hover: "#36322a"
+  focus-ring: "#1b1813"
   error-bg: "#fbf1ef"
   error-text: "#b53f33"
-  backdrop: "rgba(0, 0, 0, 0.34)"
-  bg-dark: "#121212"
-  bg-2-dark: "#2b2b2b"
-  surface-dark: "#1e1e1e"
-  tile-bg-dark: "#cecfc0"
-  tile-text-dark: "#121212"
-  text-dark: "#f8f8f8"
-  text-soft-dark: "#cdcdcd"
-  text-muted-dark: "#a39f95"
-  text-faint-dark: "#8b8b8b"
-  border-dark: "#424242"
-  border-strong-dark: "#555555"
-  input-border-dark: "#878787"
-  selected-bg-dark: "#6b6a60"
-  selected-text-dark: "#ffffff"
-  selected-ring-dark: "#6b6a60"
-  primary-dark: "#f8f8f8"
-  primary-text-dark: "#121212"
-  primary-hover-dark: "#dedede"
-  input-bg-dark: "#1e1e1e"
-  focus-ring-dark: "#f8f8f8"
+  backdrop: "rgba(28, 25, 18, 0.34)"
+  bg-dark: "#131210"
+  bg-2-dark: "#1c1a15"
+  surface-dark: "#211f19"
+  tile-bg-dark: "#2b2820"
+  tile-text-dark: "#f2f0e6"
+  tile-border-dark: "#393528"
+  text-dark: "#f2f0e6"
+  text-soft-dark: "#c4c1b4"
+  text-muted-dark: "#9a978a"
+  text-faint-dark: "#807d6f"
+  border-dark: "#322f27"
+  border-strong-dark: "#433f33"
+  input-border-dark: "#706b5a"
+  input-bg-dark: "#1b1914"
+  selected-bg-dark: "#f2f0e6"
+  selected-text-dark: "#1b1813"
+  selected-ring-dark: "#f2f0e6"
+  primary-dark: "#f2f0e6"
+  primary-text-dark: "#1b1813"
+  primary-hover-dark: "#ffffff"
+  focus-ring-dark: "#f2f0e6"
   error-bg-dark: "#2a1d1a"
   error-text-dark: "#f0a89e"
   backdrop-dark: "rgba(0, 0, 0, 0.62)"
@@ -123,7 +125,7 @@ components:
     textColor: "{colors.selected-text}"
     rounded: "{rounded.pill}"
   button-small:
-    backgroundColor: "{colors.bg}"
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
@@ -148,7 +150,7 @@ components:
     textColor: "{colors.primary-text}"
     rounded: "{rounded.md}"
   button-secondary:
-    backgroundColor: "{colors.bg}"
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
     rounded: "{rounded.md}"
     padding: "13px 20px"
@@ -194,31 +196,41 @@ This is the design reference: what the interface looks like, why, and the rules 
 
 ## Overview
 
-The 4×4 board uses the same visual cues as the source game. Dark words sit on light grey tiles in both themes. Switching to dark mode turns the page near-black and dims the tiles slightly. The four puzzle colours identify the rows. A full pastel fill on the board means the row is locked.
+**Creative North Star: "The Newsprint Scratchpad"**
 
-The day switcher, Shuffle and More share one header line down to 320 px. The overflow sheet holds less frequent actions. Use Libre Franklin throughout, with uppercase reserved for the tiles.
+A Connections puzzle is a page from the paper, and this app is the scrap of it you work on before you commit an answer. The page is warm, not white: a soft overhead glow on unbleached paper with a whisper of grain, ink-dark text, and hairline rules. The type is Libre Franklin, the open Franklin Gothic the Times sets its own games in, so the words on the tiles look the way the puzzle looks. Almost everything is one neutral ramp; the only real colour is the puzzle's own four pastels — a faint tint of each names its row, and on the board the full pastel appears exactly when a row is locked (the four colour dots heading "How this works" are the one decorative exception). Dark mode is the same page after lights-out — the same ramp, inverted, with a heavier drop under anything lifted so it still reads as lifted against near-black.
+
+The interface is an **Operate** surface: a 4×4 board you rearrange with taps and drags, a one-line header, and everything rarely needed folded behind one overflow button. Density is calm rather than tight. Controls sit on explicit target-size floors so the header holds one row all the way down to 320 px, and state is carried by fill and ring rather than by decoration.
+
+**Key Characteristics:**
+- One neutral ramp does all the work; the four puzzle pastels are the only chromatic colour and are the puzzle's identity, so they are never themed.
+- Paper, not a flat fill: a fixed radial glow from `--bg-2` into `--bg` plus a 3.5 % noise overlay give the page depth without asking for attention.
+- Libre Franklin at 600–800 for anything you tap, 400–500 for anything you read; uppercase only on the tiles.
+- Depth is state: resting surfaces carry a hairline and a faint shadow, and only a picked-up, dragged, or targeted tile earns a ring and a real drop.
+- Motion is short (120–450 ms), one purpose per animation, and every entrance is filled so reduced motion can drop it losslessly.
 
 ## Colors
 
+A single warm-neutral ramp in two schemes, plus the four puzzle pastels that sit outside the theme.
+
 ### Primary
-- **Actions** use `--text` for labels and outlines. Load Puzzle uses `--primary` with `--primary-text`, changing to `--primary-hover` on hover.
-- **Selection** uses charcoal (`--selected-bg`) with white words (`--selected-text`) on tiles and pressed segments. The charcoal is slightly lighter in dark mode to keep the fill visible against the switcher and the drop ring visible against the page.
+- **Ink** (`--primary`, `#221f18` light / `#f2f0e6` dark): the one filled button, "Load Puzzle" on the manual screen, and its hover a step lighter (`--primary-hover`). Ink is also the picked-up state — `--selected-bg` (`#29251e` / `#f2f0e6`) fills a selected or carried tile and the pressed day segment, with `--selected-text` on top and `--selected-ring` for the ring around a drop target.
 
 ### Secondary
 - **The puzzle pastels** — Yellow `#f9df6d`, Green `#a0c35a`, Blue `#b0c4ef`, Purple `#ba81c5`, always with near-black `#1a1a1a` text (`ROW_COLORS` in `src/App.jsx`): a locked row's tiles and its lock line at full strength, and an unlocked row's lock line at `--row-tint` (36 % light, 24 % dark) — the one place a pastel shows before a lock. Off the board they appear once, as the four 10 px dots heading the "How this works" dialog: decoration (`aria-hidden`) that shows the puzzle's palette and names nothing. They are the same in both schemes on purpose; each carries a matching `glow` at 60 % alpha for the lock flash.
 
 ### Neutral
-- **Page** uses solid `--bg` (`#ffffff` light, `#121212` dark). Use `--bg-2` for the hover fill on outlined buttons, padlocks and sheet rows.
-- **Tiles** use `--tile-bg` (`#eeeee5` light, `#cecfc0` dark) and `--tile-text` (`#121212` in both). Keep tile text independent of page text.
-- **Surfaces** use `--surface` for the notice bar, the day switcher and the sheet. The manual field uses `--input-bg`.
-- **Text** uses `--text` for actions, `--text-soft` for explanatory copy, notices and unlocked row names, and `--text-muted` for hints, placeholders, the footer, unpressed segments and Cancel.
-- **Edges** use `--border` for hairlines, `--border-strong` for the unlocked row's edge and divider, and `--input-border` for the manual field. The field edge needs 3:1 contrast against both the page and the field fill.
-- **Feedback** uses `--error-text` on `--error-bg` for validation and directly on the sheet for Reset. Use `--focus-ring` for keyboard focus and `--backdrop` behind dialogs.
+- **Paper** (`--bg`, `#f1efe5` / `#131210`) is the page, and **Paper light** (`--bg-2`, `#faf8f1` / `#1c1a15`) is the top of the page glow and the fill a bordered button or a sheet row takes on hover.
+- **Card** (`--surface`, `#ffffff` / `#211f19`) is every raised thing — the notice bar, the small buttons, the day-switcher pill, the sheet — and **Tile** (`--tile-bg`, `#ffffff` / `#2b2820`) is the resting tile, with its own `--tile-text` and `--tile-border`.
+- **Text ramp** — `--text` (`#1b1813` / `#f2f0e6`) for anything you act on or must read; `--text-soft` (`#565347` / `#c4c1b4`) for explanatory copy, the notice's message and the name on an unlocked row's lock line; `--text-muted` (`#6c695b` / `#9a978a`) for hints, placeholders, the footer, unpressed segments and the "Cancel" row; `--text-faint` (`#918d7c` / `#807d6f`) for the saved-day dot, disabled labels and a hover edge only.
+- **Rules** — `--border` (`#e6e2d5` / `#322f27`) is the hairline between sheet rows and around cards; `--border-strong` (`#d6d1c1` / `#433f33`) is the edge of a bordered button, an unlocked row's lock line among them (where it is also the divider between the padlock's cell and the name). Neither is a field's edge.
+- **Field edge** (`--input-border`, `#8a8677` / `#706b5a`): the manual-entry textarea, the one field in the app. It sits at 3.16:1 against the light page and 3.65:1 against the field's white fill, 3.51:1 against the dark page and 3.29:1 against the dark field, so the boundary of a thing you can type in passes WCAG 1.4.11 in both schemes.
+- **Semantic** — `--error-text` on `--error-bg` (`#b53f33` on `#fbf1ef` light, 5.08:1; `#f0a89e` on `#2a1d1a` dark) for the manual screen's validation box and the sheet's Reset row; `--focus-ring` (`#1b1813` / `#f2f0e6`) for the one focus treatment; `--backdrop` behind the dialogs.
 
 ### Named Rules
 **The Token Rule.** Every colour in the app is a `var(--token)` with a light and a dark value. The only hex literals in `App.jsx` are the four pastels and their text, and the only ones in `index.html` are copies of `--bg` and the three text tokens that the pre-paint fallback needs before the stylesheet loads — `src/theme.test.js` pins every copy to its token.
 
-**The Faint Rule.** Reserve `--text-faint` for the saved-day dot, disabled controls and the hovered row edge. Running text, hints, placeholders and the footer need at least `--text-muted`.
+**The Faint Rule.** `--text-faint` is below 4.5:1 everywhere in light and on `--surface` in dark, and only just clears the line on the dark page (4.53:1), so it is decoration and disabled states only: the saved-day dot, a disabled small button or sheet row (Shuffle and Reset before a board loads), a hover edge. Running text, hints, placeholders and the footer stop at `--text-muted`.
 
 **The Pastels Are Not Yours Rule.** On the board, yellow, green, blue and purple at full strength mean "this row is locked", and at `--row-tint` they name a row (the unlocked lock line's fill). Off it they appear only as the four dots heading "How this works", the one decorative exception, which shows the palette as itself and claims nothing. They are not available as accents, badges or highlights, and they do not change with the theme.
 
@@ -258,41 +270,45 @@ There is no spacing scale as such. The recurring values are 6 (tile gap, header 
 
 ## Elevation & Depth
 
-Resting tiles are flat. A mouse hover raises an unlocked tile by 2 px. Selection and drag states add rings so the player can track the two words involved in a swap.
+A hybrid: the page itself has depth (the fixed radial glow from `--bg-2` at the top into `--bg` by 55 %, and `body::before` laying a 140 px fractal-noise tile at 3.5 % opacity over everything), surfaces above it are separated by a hairline plus a faint shadow, and only a change of state earns a real lift.
 
-- **Picked up** uses a 2.5 px `--selected-ring` and `--selected-shadow`.
-- **Carried** switches the ring to `--selected-text` so it stays distinct from the target underneath.
-- **Drop target** keeps its resting fill and adds a 3 px `--selected-ring`.
-- **Locked** flashes the row's glow for 600 ms, then settles to a flat pastel.
-- **Overlays** use `--card-shadow` on the notice and `--card-shadow-hover` on the dialogs over `--backdrop`.
+### Shadow Vocabulary
+- **Tile at rest** (`--tile-shadow`: `0 1px 2px rgba(40, 37, 26, 0.06), 0 3px 10px rgba(40, 37, 26, 0.05)` light; `0 1px 2px rgba(0, 0, 0, 0.45), 0 3px 12px rgba(0, 0, 0, 0.35)` dark): every unlocked tile, with `--tile-border` as its hairline.
+- **Card** (`--card-shadow`: `0 1px 2px rgba(40, 37, 26, 0.04), 0 4px 16px rgba(40, 37, 26, 0.05)`): the notice bar.
+- **Card, raised** (`--card-shadow-hover`: `0 4px 10px rgba(40, 37, 26, 0.09), 0 14px 30px rgba(40, 37, 26, 0.10)`): the sheet and the explainer dialog, over `--backdrop`.
+- **Picked up** (`--selected-shadow`: `0 10px 24px rgba(0, 0, 0, 0.18)` light, `0 13px 30px rgba(0, 0, 0, 0.62)` dark): under a selected or carried tile, always paired with a 2.5 px ring. Dark is deliberately heavier so the lift survives a near-black board.
+- **Locked glow**: a locked tile carries `0 2px 8px` of its row's `glow`, flaring to `0 0 0 1px` of the pastel plus `0 8px 26px` and `0 0 32px` of glow for the 600 ms of the lock flash.
+
+### Named Rules
+**The Lift Is State Rule.** Surfaces at rest get a hairline and the faint tile or card shadow. A ring and a real drop mean one of exactly three things: this tile is picked up (`--selected-ring`, 2.5 px), this tile is being carried (ringed in `--selected-text` so it cuts out of whatever it crosses), or this tile is where the carried one will land (`--selected-ring`, 3 px, on the resting fill). Hover on a mouse is a 2 px rise with no ring.
 
 ## Shapes
 
 Rounded, never round, except where a thing is a pill. Three radii cover the UI: `--r-sm` 8 px for the compact controls (Shuffle, the overflow trigger, the lock lines), `--r-md` 12 px for the tiles, the notice bar, the error box, the textarea and the manual screen's two buttons, and `--r-lg` 16 px for the sheet as a centred card. The day switcher and each segment are `999px` pills; the saved-day dot, the spinner and the four colour dots are circles. The one literal is the bottom sheet's `18px 18px 0 0` top corners, because 16 reads visibly tighter on a full-width edge.
 
-Tiles keep a `1.5px solid transparent` border in every state to keep the measured word area stable and leave an edge for forced colours. Icons are drawn on a 16-unit grid at a 1.75 stroke with round caps and joins, `1em` square, sunk `-0.125em` under the baseline.
+Tiles keep a `1.5px solid transparent` border in every state so a ring can replace a hairline without moving the word. Icons are drawn on a 16-unit grid at a 1.75 stroke with round caps and joins, `1em` square, sunk `-0.125em` under the baseline.
 
 ## Components
 
 ### Tiles
-Sixteen square buttons use `--tile-bg` and `--tile-text` with the Tile type. State precedence: **locked** (the row's pastel with dark text) wins over **carried** (`--selected-bg` and `--selected-text`, a 2.5 px ring in `--selected-text`, `--selected-shadow`, following the pointer at `scale(1.04)`), then **picked up** (the same fill on a 2.5 px `--selected-ring`), then **drop target** (resting fill, a 3 px `--selected-ring`), then **resting**. A dropped swap ends in a **settle**: for one frame each of the two tiles holds the position and the look its new word had while the drag was live, then both are released and ease into their new cells over 0.15 s — the dropped word travelling the last few px from under the finger, the displaced one sliding across into the vacated cell — lifted above the board until they are at rest. A mouse hover lifts a resting tile `translateY(-2px)`; a press scales it to `0.97`; a locked tile does neither and shows a default cursor. Locking a row plays `lockPop` (0.45 s, overshoot to 1.07) while the glow flares. The board arrives with `tileIn` (0.42 s, `cubic-bezier(0.2, 0.7, 0.2, 1)`), each tile delayed `min(index × 22, 330)` ms so the grid cascades top-left to bottom-right.
+Sixteen square buttons, `--tile-bg` with `--tile-border` and `--tile-shadow`, the word in the Tile type. State precedence: **locked** (the row's pastel, its dark text, no border, a soft glow) wins over **carried** (`--selected-bg` and `--selected-text`, a 2.5 px ring in `--selected-text`, `--selected-shadow`, following the pointer at `scale(1.04)`), then **picked up** (the same fill on a 2.5 px `--selected-ring`), then **drop target** (resting fill, a 3 px `--selected-ring`), then **resting**. A dropped swap ends in a **settle**: for one frame each of the two tiles holds the position and the look its new word had while the drag was live, then both are released and ease into their new cells over 0.15 s — the dropped word travelling the last few px from under the finger, the displaced one sliding across into the vacated cell — lifted above the board until they are at rest. A mouse hover lifts a resting tile `translateY(-2px)`; a press scales it to `0.97`; a locked tile does neither and shows a default cursor. Locking a row plays `lockPop` (0.45 s, overshoot to 1.07) while the glow flares. The board arrives with `tileIn` (0.42 s, `cubic-bezier(0.2, 0.7, 0.2, 1)`), each tile delayed `min(index × 22, 330)` ms so the grid cascades top-left to bottom-right.
 
 ### Lock line (padlock and row name)
 Each row's lock line is one full-width bordered button, and it looks like one: a single bar, `--r-sm` on a 30 px floor, with `.btn`'s 1 px press nudge and the shared focus ring wrapping the whole of it. The whole line is the target: a 30 px padlock beside a larger strip that did nothing sent thumbs to the strip, so the strip is part of the control, not a label beside it — and the bar is drawn as one piece, fill and edge on the button itself, so nobody has to wonder whether the name counts. It did when the padlock was a bordered box with a gap beside a tinted strip; it just didn't look it. There is nothing to type in a row.
 
-Unlocked, the bar wears the row's pastel at `--row-tint` behind a `--border-strong` edge. At its leading end sits the padlock's cell — 30 px wide, the bar's full height, `--fs-lg` icon on `0 6px` at `line-height 1`, no fill of its own, parted from the name by a 1 px divider in the edge's colour — with the open padlock in `--text-muted`. A mouse hover anywhere on the line changes the bar's edge and the divider to `--text-faint`, tints the padlock's cell `--bg-2` and the padlock to `--text` — the cue that the name is part of the same control. Locked, the bar's fill and edge both take the full pastel; the padlock closes in the pastel's dark text, its cell keeps the pastel, and the divider goes to that dark at 20 % — enough to keep the cell's shape, not enough to read as an edge. A hover changes nothing there, because the locked rules come after the hover rules and set every property they would. The name fills the rest of the bar (`6px 10px`, `--fs-sm`): Yellow, Green, Blue, Purple, in `--text-soft` at 500 while unlocked and in the pastel's dark text at 700 once locked. The bar takes the row's pastel from `--row-color` / `--row-text`, set inline on the row's group from `ROW_COLORS`, and the locked state from the button's own `aria-pressed`.
+Unlocked, the bar wears the row's pastel at `--row-tint` behind a `--border-strong` edge. At its leading end sits the padlock's cell — 30 px wide, the bar's full height, `--fs-lg` icon on `0 6px` at `line-height 1`, no fill of its own, parted from the name by a 1 px divider in the edge's colour — with the open padlock in `--text-muted`. A mouse hover anywhere on the line darkens the bar's edge and the divider to `--text-faint`, tints the padlock's cell `--bg-2` and the padlock to `--text` — the cue that the name is part of the same control. Locked, the bar's fill and edge both take the full pastel; the padlock closes in the pastel's dark text, its cell keeps the pastel, and the divider goes to that dark at 20 % — enough to keep the cell's shape, not enough to read as an edge. A hover changes nothing there, because the locked rules come after the hover rules and set every property they would. The name fills the rest of the bar (`6px 10px`, `--fs-sm`): Yellow, Green, Blue, Purple, in `--text-soft` at 500 while unlocked and in the pastel's dark text at 700 once locked. The bar takes the row's pastel from `--row-color` / `--row-text`, set inline on the row's group from `ROW_COLORS`, and the locked state from the button's own `aria-pressed`.
 
 ### Day switcher (segmented control)
-A `--surface` pill with a `--border` hairline, 2 px of padding and 2 px between segments; each segment is a 30 px-floor pill at 13 px 600 in `--text-muted`, the pressed one filled `--selected-bg` with `--selected-text`. A day with a saved board shows a 5 px `--text-faint` dot; a day being fetched shows a 9 px spinner in the same slot so nothing shifts. The same classes build the System / Light / Dark row in the sheet, where the pill takes `--bg`.
+A `--surface` pill with a `--border` hairline, 2 px of padding and 2 px between segments; each segment is a 30 px-floor pill at 13 px 600 in `--text-muted`, the pressed one filled `--selected-bg` with `--selected-text`. A day with a saved board shows a 5 px `--text-faint` dot; a day being fetched shows a 9 px spinner in the same slot so nothing shifts. The same classes build the System / Light / Dark row in the sheet, where the pill takes `--bg` so it stays inset against the sheet's surface.
 
 ### Small buttons
-Shuffle, the overflow trigger and the empty state's Retry use `--bg` and a 1 px outline matching the text. They take `--r-sm`, `7px 12px` on a 36 px floor and `--fs-sm` at 600. The icon variant uses `7px 10px` at `--fs-lg` with a line height of 1. Hover fills the button with `--bg-2`. Press nudges it down 1 px. Disabled text and outline use `--text-faint`.
+Shuffle, the overflow trigger and the empty state's Retry: `--surface` with a `--border-strong` edge, `--r-sm`, `7px 12px` on a 36 px floor (the switcher pill's height, so the header reads as one row), `--fs-sm` 600. The icon variant is `7px 10px` at `--fs-lg` with `line-height: 1`. Hover (pointer devices only) tints the fill to `--bg-2` and darkens the edge to `--text-faint`; press nudges `translateY(1px)`; disabled greys the text to `--text-faint`.
 
 ### Ghost buttons
 The notice's Retry and dismiss, and the empty state's "or enter the words yourself": no border, no fill, an invisible `32 × 32` target box, `--fs-sm` in `--text-muted`, `4px 6px`. Modifiers: `-link` underlines; `-action` (Retry) goes to 700 in `--text`, underlined, no-wrap; `-end` pushes to the far end of the bar. Hover turns the text to `--text`. While a load runs, the notice's Retry is `aria-disabled` (not `disabled`, which would drop a keyboard user's focus) and fades to 50 % with a `not-allowed` cursor and no hover.
 
 ### Primary and secondary buttons
-The manual screen's pair, `flex: 1` each, `13px 20px`, `--fs-lg`, `--r-md`. Primary is `--primary` with `--primary-text` at 700, hovering to `--primary-hover`. Secondary uses `--bg` with a text-coloured outline at 600, hovering like a small button. Their colours live in the stylesheet, not inline, because an inline background would outrank the hover.
+The manual screen's pair, `flex: 1` each, `13px 20px`, `--fs-lg`, `--r-md`. Primary is `--primary` with `--primary-text` at 700, hovering to `--primary-hover`. Secondary is `--surface` with a `--border-strong` edge at 600, hovering like a small button. Their colours live in the stylesheet, not inline, because an inline background would outrank the hover.
 
 ### Notice bar
 One line under the header when a day fails to load while a board is still on screen: `--surface`, `--border` hairline, `--card-shadow`, `--r-md`, `6px 12px` with an 8 px gap so Retry's focus ring clears the message, `--fs-sm` in `--text-soft`. It slides in over 0.3 s from 6 px above. It is deliberately not a live region; a visually hidden status line speaks for it.
