@@ -44,9 +44,11 @@ export const ROW_DRIFT = 0.12;
 // go means "never mind". A thumb dragging down a phone's edge drifts.
 export const ROW_SIDE_SLOP_PX = 40;
 
-// The settle after a committed drop: the glide it opens with, and the total it
-// runs to — both timed by App.jsx against transitions that live in index.css —
-// so dragSwap.test.js reads the stylesheet and checks the numbers still agree.
+// The settle: the glide it opens with, and the total it runs to. It follows
+// every committed drop, and for rows also a trade made by tap and a drag let go
+// on nothing, which glides home. App.jsx times both numbers against transitions
+// that live in index.css, so dragSwap.test.js reads the stylesheet and checks
+// they still agree.
 //
 // The glide is .tile's own `transform 0.15s`: the frame the seeds come off,
 // both tiles start moving, and by SETTLE_GLIDE_MS each is at rest in its new
@@ -112,8 +114,9 @@ export function tileIndexAt(rects, x, y) {
 // back on the tile it came from, on a locked row's tile, or from a tile whose
 // OWN row was locked under it while it was in the air. Both ends are checked
 // at the moment of release, not just the destination: the lock button stays
-// reachable while a tile is held (keyboard Space, a second finger), and
-// handleTap re-checks the picked-up tile's row the same way before a tap swap.
+// reachable while a tile is held (keyboard Space, a second finger). A tile
+// picked up by TAP isn't left exposed that way: toggleLock puts it down when
+// it locks the row it's in.
 export function dropTargetIndex(rects, x, y, from, lockedRows) {
   if (!isTileInPlay(from, lockedRows)) return null;
   const over = tileIndexAt(rects, x, y);

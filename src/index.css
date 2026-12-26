@@ -468,14 +468,17 @@ body::before {
 
 /* A row picked up, by tap or by drag. It keeps its pastel (the ink fill says
    "one tile") and takes the ring and the drop. The scale is inline, from
-   ROW_LIFT_SCALE. */
+   ROW_LIFT_SCALE. One below whatever is being dragged: a row held by tap
+   stays held while another row or a loose tile is carried over it, and on a
+   tie DOM order would decide which is on top. */
 .tile-row-held {
   position: relative;
-  z-index: 2;
+  z-index: 1;
   box-shadow: 0 0 0 3px var(--selected-ring), var(--selected-shadow);
 }
 /* Following the pointer, so no easing on what follows it. */
 .tile-row-dragging {
+  z-index: 2;
   transition: none;
 }
 .tile-row-dragging .tile { cursor: grabbing; }
@@ -942,9 +945,9 @@ textarea:focus-visible {
 
    Dropping each one is lossless. Three of the entrances (`tileIn`,
    `noticeIn`, `sheetIn`) use a `both` fill, so the frame they hold is already
-   the natural style, and `slabIn` only ever animates towards it; `lockPop` is not an entrance and not filled, but its 0% and 100% are
-   both `scale(1)`, so removing it leaves the tile exactly where it ends up
-   anyway. The six selectors below are every transition in the app that has
+   the natural style, and `slabIn` only ever animates towards it; `lockPop` is
+   not an entrance and not filled, but its 0% and 100% are both `scale(1)`, so
+   removing it leaves the slab exactly where it ends up anyway. The six selectors below are every transition in the app that has
    anything to drop — every `transition` declaration lives in this file, so
    none escapes inline (a row's lock line carries `className="btn row-line"`
    and takes `.btn`'s), and the only ones not listed are `.tile-dragging`,
@@ -985,10 +988,10 @@ textarea:focus-visible {
 /* Forced colours (Windows High Contrast; `forced-colors: active`). The user's
    palette replaces every colour the page sets and drops every box-shadow, so
    a state drawn only by a fill or a shadow vanishes (#31): the pressed day,
-   the picked-up and carried tile, a locked row's tiles, the drop target, the
-   saved-day dot, and both spinners' arcs, since every border comes out the
-   same colour. A system colour keyword survives, whether a rule here sets it
-   or a token resolves to it, even through an inline `var()`. So each state is
+   the picked-up and carried tile, a locked row's slab, a held row, the drop
+   target, the saved-day dot, and both spinners' arcs, since every border comes
+   out the same colour. A system colour keyword survives, whether a rule here
+   sets it or a token resolves to it, even through an inline `var()`. So each state is
    redrawn in the palette's own terms: Highlight for selection, GrayText for a
    control that takes no input. Nothing here applies outside forced colours. */
 @media (forced-colors: active) {
@@ -1023,6 +1026,10 @@ textarea:focus-visible {
   button:focus-visible,
   a:focus-visible,
   textarea:focus-visible { outline-color: CanvasText; }
+  /* …drawn inside the tile on a locked one: it meets its neighbour halfway
+     over the gap (App.jsx), and the neighbour's border, opaque here, would
+     paint over a ring set outside. */
+  .tile-locked:focus-visible { outline-offset: -3px; }
   /* …except on a pressed segment, where the ring is tucked against the fill
      with no room for a gap, and a dark ring on a dark Highlight (as light
      palettes have) reads as one slightly bigger pill. Inside the fill, in
