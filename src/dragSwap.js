@@ -4,9 +4,11 @@
 // plumbing — capture, the transform that follows the finger, the store write —
 // and is verified by hand in the browser like the rest of the board.
 //
-// Drag and tap answer to the same rules: a locked row is settled, so its tiles
-// neither travel nor accept a traveller, and a release that lands nowhere
-// valid is simply not a swap.
+// Drag and tap answer to the same rules: a locked row's tiles never travel on
+// their own nor accept a loose tile, and a release that lands nowhere valid is
+// simply not a swap. What a locked row does do is move as ONE piece: picked up
+// by any of its tiles, it trades places with another whole row (dropTargetRow
+// and swapRows, at the bottom).
 //
 // Coordinates: every function here takes rects and points in ONE space and
 // never mixes them. App.jsx works in PAGE coordinates (see toPageRect) so a
@@ -25,6 +27,22 @@ export const DRAG_THRESHOLD_PX = 7;
 // around the tile landing on it. Swap them round and the ring disappears.
 export const DRAG_LIFT_SCALE = 1.04;
 export const DROP_TARGET_SCALE = 1.06;
+const TILE_SCALES = { lift: DRAG_LIFT_SCALE, target: DROP_TARGET_SCALE };
+
+// A picked-up row SHRINKS instead: at full width it would cover the row it's
+// over edge to edge, and the outline marking that row (.row-target) has to
+// show all the way round it. The target itself holds still, at its own size:
+// only the row in hand moves until it's let go.
+export const ROW_LIFT_SCALE = 0.94;
+export const ROW_SCALES = { lift: ROW_LIFT_SCALE, target: 1 };
+
+// Rows only trade up and down, so a carried row follows the pointer fully in y
+// and barely in x: enough to feel held, not enough to wander off the column.
+export const ROW_DRIFT = 0.12;
+
+// How far past the board's sides the pointer can stray, in px, before letting
+// go means "never mind". A thumb dragging down a phone's edge drifts.
+export const ROW_SIDE_SLOP_PX = 40;
 
 // The settle after a committed drop: the glide it opens with, and the total it
 // runs to — both timed by App.jsx against transitions that live in index.css —
@@ -68,8 +86,9 @@ export function shouldCancelPointerPress(activePointerId, cancelledPointerId) {
   return activePointerId === cancelledPointerId;
 }
 
-// Is this tile in play — can it be picked up, and can something be dropped on
-// it? The same test handleTap applies before a tap swap: a locked row is out.
+// Is this tile in play on its own — can it be picked up, and can another tile
+// be dropped on it? The same test handleTap applies before a tap swap: a
+// locked row's tiles are out (they move only as a row).
 export function isTileInPlay(index, lockedRows) {
   if (!Number.isInteger(index) || index < 0 || index > 15) return false;
   return !lockedRows[Math.floor(index / 4)];
@@ -114,7 +133,10 @@ export function dropTargetIndex(rects, x, y, from, lockedRows) {
 // `rects` is the same page-coordinate measurement the drag took on its first
 // move, so this costs no layout; dx/dy are how far the pointer travelled from
 // the press, read off the release event rather than the last rendered frame.
-export function settleTransforms(rects, from, over, dx, dy) {
+//
+// Rows settle the same way, from row rects and at their own pair of scales
+// (ROW_SCALES).
+export function settleTransforms(rects, from, over, dx, dy, scales = TILE_SCALES) {
   const source = rects[from];
   const target = rects[over];
   return {
@@ -123,12 +145,51 @@ export function settleTransforms(rects, from, over, dx, dy) {
     // two cells and by the pointer's travel — at the carried scale.
     arriving:
       `translate(${source.left - target.left + dx}px, ${source.top - target.top + dy}px)` +
-      ` scale(${DRAG_LIFT_SCALE})`,
+      ` scale(${scales.lift})`,
     // The element at `from` now carries the displaced word: put it back on the
     // drop target's cell, at the scale the drop target was holding. No dx/dy —
     // that tile never followed the pointer.
     displaced:
       `translate(${target.left - source.left}px, ${target.top - source.top}px)` +
-      ` scale(${DROP_TARGET_SCALE})`,
+      ` scale(${scales.target})`,
+  };
+}
+
+// Which row a carried row would trade with if it were let go now, or null —
+// every way a release does nothing: still nearest its own place, past either
+// end of the board, the pointer well off to one side, or its own row unlocked
+// under it while it was in the air (the same re-check of the source that
+// dropTargetIndex makes). The target may be locked or loose: loose tiles trade
+// as the four that happen to be there.
+//
+// `rects` are the four row blocks, lock line and tiles together. Judged by how
+// far the ROW has travelled (dy), not by where the pointer is, so it doesn't
+// matter which part of the row was grabbed. Nearest wins, so there is no dead
+// band between two rows for the outline to flicker in; past the ends, a row
+// counts until it is a little over half off.
+export function dropTargetRow(rects, x, dy, from, lockedRows) {
+  if (!lockedRows[from]) return null;
+  const source = rects[from];
+  if (!source) return null;
+  if (x < source.left - ROW_SIDE_SLOP_PX || x > source.right + ROW_SIDE_SLOP_PX) return null;
+  let nearest = null;
+  let distance = Infinity;
+  rects.forEach((rect, row) => {
+    if (!rect) return;
+    const d = Math.abs(rect.top - (source.top + dy));
+    if (d < distance) [nearest, distance] = [row, d];
+  });
+  if (nearest === from || distance > (source.bottom - source.top) * 0.6) return null;
+  return nearest;
+}
+
+// Two whole rows trade places: their words, column for column, and their
+// locks — a lock says "these four belong together", so it goes with the words
+// rather than staying with the colour. Returns the patch updateActive takes.
+export function swapRows({ tiles, lockedRows }, a, b) {
+  const row = (i) => (i === a ? b : i === b ? a : i);
+  return {
+    tiles: tiles.map((_, i) => tiles[row(Math.floor(i / 4)) * 4 + (i % 4)]),
+    lockedRows: lockedRows.map((_, i) => lockedRows[row(i)]),
   };
 }

@@ -13,12 +13,17 @@ import {
   DRAG_THRESHOLD_PX,
   DROP_TARGET_SCALE,
   dropTargetIndex,
+  dropTargetRow,
   isTileInPlay,
   passedDragThreshold,
+  ROW_LIFT_SCALE,
+  ROW_SCALES,
+  ROW_SIDE_SLOP_PX,
   SETTLE_GLIDE_MS,
   SETTLE_MS,
   settleTransforms,
   shouldCancelPointerPress,
+  swapRows,
   tileIndexAt,
   toPageRect,
 } from "./dragSwap.js";
@@ -260,6 +265,103 @@ describe("settleTransforms", () => {
   });
 });
 
+// The four row blocks as App.jsx measures them on a 390px phone: 370 wide, 122
+// tall (a 30px lock line, 6px, an 86px tile), 14 apart.
+function rowBlocks({ offsetX = 10, offsetY = 60 } = {}) {
+  return Array.from({ length: 4 }, (_, r) => {
+    const top = offsetY + r * 136;
+    return { left: offsetX, right: offsetX + 370, top, bottom: top + 122 };
+  });
+}
+
+describe("dropTargetRow", () => {
+  const rects = rowBlocks();
+  const ALL = [true, true, true, true];
+  const at = (dy, from = 0, locks = ALL, x = 200) => dropTargetRow(rects, x, dy, from, locks);
+
+  it("names the row the carried one is over", () => {
+    expect(at(136)).toBe(1);
+    expect(at(272)).toBe(2);
+    expect(at(408)).toBe(3);
+    expect(at(-272, 3)).toBe(1);
+  });
+
+  it("stays null until the row is nearer another place than its own", () => {
+    expect(at(0)).toBeNull();
+    expect(at(67)).toBeNull();
+    expect(at(69)).toBe(1);
+  });
+
+  it("has no dead band: from the first target to the last there is always one", () => {
+    for (let dy = 69; dy <= 408; dy++) expect(at(dy), `at ${dy}`).not.toBeNull();
+  });
+
+  it("cancels past either end of the board", () => {
+    expect(at(408 + 60)).toBe(3);
+    expect(at(408 + 90)).toBeNull();
+    expect(at(-136 - 90, 1)).toBeNull();
+  });
+
+  it("cancels once the pointer is well off to one side, not on a drift", () => {
+    expect(at(136, 0, ALL, 380 + ROW_SIDE_SLOP_PX)).toBe(1);
+    expect(at(136, 0, ALL, 381 + ROW_SIDE_SLOP_PX)).toBeNull();
+    expect(at(136, 0, ALL, 9 - ROW_SIDE_SLOP_PX)).toBeNull();
+  });
+
+  it("lands on a loose row as well as a locked one", () => {
+    expect(at(136, 0, [true, false, false, true])).toBe(1);
+  });
+
+  it("cancels when the carried row was unlocked under the drag", () => {
+    expect(at(136, 0, [false, true, true, true])).toBeNull();
+  });
+
+  it("doesn't care where the board sits on the page", () => {
+    const moved = rowBlocks({ offsetX: 400, offsetY: 900 });
+    expect(dropTargetRow(moved, 500, 272, 0, ALL)).toBe(2);
+  });
+});
+
+describe("swapRows", () => {
+  const tiles = Array.from({ length: 16 }, (_, i) => `W${i}`);
+
+  it("trades the words column for column and leaves the other rows alone", () => {
+    const next = swapRows({ tiles, lockedRows: [true, true, true, true] }, 0, 3);
+    expect(next.tiles).toEqual(
+      [12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3].map((i) => `W${i}`),
+    );
+    expect(next.lockedRows).toEqual([true, true, true, true]);
+  });
+
+  it("sends the lock with its words when the other row is loose", () => {
+    expect(swapRows({ tiles, lockedRows: [true, false, false, true] }, 0, 1).lockedRows).toEqual([
+      false, true, false, true,
+    ]);
+  });
+
+  it("is its own undo, and doesn't touch what it was given", () => {
+    const before = { tiles: [...tiles], lockedRows: [true, false, false, false] };
+    const once = swapRows(before, 0, 2);
+    expect(swapRows(once, 0, 2)).toEqual(before);
+    expect(before.tiles).toEqual(tiles);
+  });
+});
+
+describe("a row's settle", () => {
+  it("seeds both rows from the row blocks, at the row scales", () => {
+    const { arriving, displaced } = settleTransforms(rowBlocks(), 0, 2, 3, 250, ROW_SCALES);
+    expect(arriving).toBe(`translate(3px, -22px) scale(${ROW_LIFT_SCALE})`);
+    // At its own size: the target never swelled, so it mustn't jump.
+    expect(displaced).toBe("translate(0px, 272px) scale(1)");
+  });
+
+  it("seeds a cancelled row where it was let go, so it glides home", () => {
+    expect(settleTransforms(rowBlocks(), 1, 1, 4, -50, ROW_SCALES).arriving).toBe(
+      `translate(4px, -50px) scale(${ROW_LIFT_SCALE})`,
+    );
+  });
+});
+
 // The glide is a setTimeout of its own value in App.jsx and the total bounds
 // the one after it (SETTLE_MS - SETTLE_GLIDE_MS), but what both are timing is
 // .tile's transition — which lives in index.css, a file this module can't
@@ -269,12 +371,17 @@ describe("settleTransforms", () => {
 // settle as a whole has to outlast every transition on the tile so the lift
 // is never taken away mid-paint. Same shape as theme.test.js's check that
 // index.html and index.css agree with theme.js.
-describe("the settle's timings agree with .tile's transition in index.css", () => {
+// A row's settle (.tile-row) runs on the same two numbers, so it is held to
+// the same checks.
+describe.each([
+  ["tile", "tile-crossing"],
+  ["tile-row", "tile-row-crossing"],
+])("the settle's timings agree with .%s's transition in index.css", (name, crossing) => {
   const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
   // The `.tile { … }` rule — `.tile-dragging` and the rest don't match, since
   // only whitespace may sit between the selector and the brace — then its
   // transition value, which wraps across lines, so take it to the semicolon.
-  const rule = css.match(/^\.tile[ \t]*\{([^}]*)\}/m)?.[1] ?? "";
+  const rule = css.match(new RegExp(`^\\.${name}[ \\t]*\\{([^}]*)\\}`, "m"))?.[1] ?? "";
   // The LAST transition declaration in the rule — a later one overrides an
   // earlier one, and the cascade is what the settle is actually timed against.
   const transition = [...rule.matchAll(/transition:\s*([^;]+);/g)].at(-1)?.[1] ?? "";
@@ -287,21 +394,21 @@ describe("the settle's timings agree with .tile's transition in index.css", () =
   );
 
   it("finds the declaration to compare", () => {
-    expect(rule, ".tile's rule is not in index.css").not.toBe("");
-    expect(transition, ".tile has no transition to time the settle against").not.toBe("");
-    expect(durations.length, "no durations parsed out of .tile's transition").toBeGreaterThan(0);
+    expect(rule, `.${name}'s rule is not in index.css`).not.toBe("");
+    expect(transition, `.${name} has no transition to time the settle against`).not.toBe("");
+    expect(durations.length, `no durations parsed out of .${name}'s transition`).toBeGreaterThan(0);
   });
 
-  it("glides for exactly .tile's transform duration", () => {
+  it("glides for exactly the transform's duration", () => {
     const transform = transition.match(/(?:^|,)\s*transform\s+([\d.]+)(m?s)\b/);
-    expect(transform, "no transform duration in .tile's transition").not.toBeNull();
+    expect(transform, `no transform duration in .${name}'s transition`).not.toBeNull();
     expect(ms(transform[1], transform[2])).toBe(SETTLE_GLIDE_MS);
   });
 
-  it("holds the lift at least as long as the longest transition on the tile", () => {
+  it("holds the lift at least as long as the longest transition on it", () => {
     // Math.max of nothing is -Infinity, which would pass this on a broken
     // parse — say so here rather than leave a green test beside a red guard.
-    expect(durations.length, "no durations parsed out of .tile's transition").toBeGreaterThan(0);
+    expect(durations.length, `no durations parsed out of .${name}'s transition`).toBeGreaterThan(0);
     expect(Math.max(...durations)).toBeLessThanOrEqual(SETTLE_MS);
   });
 
@@ -312,13 +419,13 @@ describe("the settle's timings agree with .tile's transition in index.css", () =
   // The class is the fix for #24, not the number: rename it in either file and
   // the press stops falling through with every duration above still agreeing.
   // App.jsx spells it as a hand-copied string, so check both ends.
-  it("takes the crossing tile out of hit-testing", () => {
-    expect(css, ".tile-crossing no longer drops pointer-events").toMatch(
-      /\.tile-crossing\s*\{[^}]*pointer-events:\s*none/,
+  it("takes what is crossing out of hit-testing", () => {
+    expect(css, `.${crossing} no longer drops pointer-events`).toMatch(
+      new RegExp(`\\.${crossing}\\s*\\{[^}]*pointer-events:\\s*none`),
     );
     const app = readFileSync(new URL("./App.jsx", import.meta.url), "utf8");
     expect(app, "App.jsx no longer applies the class index.css defines").toContain(
-      '"tile-crossing"',
+      `"${crossing}"`,
     );
   });
 });
