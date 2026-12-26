@@ -232,7 +232,8 @@ describe("the tokens hold the contrast their comments promise", () => {
 // it. A ratio computed here is only as good as its match to the CSS, so the
 // rules being modelled are pinned as well: the mix on the unlocked bar; the
 // name's colour, and that the name paints no fill of its own in either state;
-// the locked bar's fill; the locked name's and padlock's colour; the resting
+// the locked bar's fill, and the locked slab's under the row's words; the
+// locked name's and padlock's colour; the resting
 // padlock's colour, and that its cell paints no fill at rest and a
 // `transparent` one locked; that no hover rule reaches the name or repaints
 // the bar behind it; and the --row-color / --row-text bridge App.jsx sets on
@@ -329,6 +330,14 @@ describe("the row name reads on its lock line", () => {
     expect(decl(rule(".row-name"), "color"), ".row-name's color").toBe("var(--text-soft)");
     expect(decl(rule('.row-line[aria-pressed="true"]'), "background"), "the locked bar's background").toBe(
       "var(--row-color)",
+    );
+    // The slab under a locked row's four words, which take ROW_COLORS' text
+    // inline whatever is behind them: lose the fill and they are near-black on
+    // a dark page. For its seed frame a settling row wears the other row's
+    // pastel, through the same property.
+    expect(decl(rule(".tile-row-locked"), "background"), "the locked slab's background").toBe("var(--row-color)");
+    expect(app, "App.jsx no longer re-points --row-color on a row's seed frame").toContain(
+      '"--row-color": slabColor.bg',
     );
     for (const sel of ['.row-line[aria-pressed="true"] .row-name', '.row-line[aria-pressed="true"] .row-lock']) {
       expect(decl(rule(sel), "color"), `${sel}'s color`).toBe("var(--row-text)");

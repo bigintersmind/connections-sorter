@@ -14,6 +14,7 @@ On the board:
 
 - Tap two tiles to swap them, or drag one tile onto another
 - Tap a row's colour bar to lock that grouping in once you're confident in it
+- A locked row moves as one piece: drag it onto another row (or tap one, then the other) and the two trade places, so you can put your groups in colour order
 - Shuffle randomizes any unlocked rows
 
 Behind the overflow button (⋯) in the header:

@@ -422,24 +422,105 @@ body::before {
 }
 /* Mouse affordance: a resting tile lifts on hover so it reads as interactive
    before a tap. The picked-up (selected) and swapping states set their own
-   inline transform, which takes precedence over this; a locked row's tiles are
-   aria-disabled and don't respond to a tap, so they don't advertise one. */
+   inline transform, which takes precedence over this. A locked row's tiles
+   (.tile-locked) answer as one piece, so there it is the row that lifts and
+   presses (.tile-row-locked below), never one word on its own. */
 @media (hover: hover) {
-  .tile:not(:disabled):not([aria-disabled="true"]):hover { transform: translateY(-2px); }
+  .tile:not(.tile-locked):hover { transform: translateY(-2px); }
 }
-.tile:not(:disabled):not([aria-disabled="true"]):active { transform: scale(0.97); }
-/* A locked tile takes the tap and does nothing, so it shouldn't offer a
-   pointer — `default`, not `not-allowed`: the row is settled, not forbidden. */
-.tile[aria-disabled="true"] { cursor: default; }
+.tile:not(.tile-locked):active { transform: scale(0.97); }
+
+/* A row's four tiles. Unlocked it's only a grid; locked, it is the slab the
+   four are fused into: it paints the pastel, gaps included, and the glow,
+   while its tiles go transparent and show just their words (App.jsx). It is
+   also what moves when a locked row does, so it carries .tile's own transition
+   timings: the settle in App.jsx times both (dragSwap.test.js checks each).
+   The pastel comes from the custom properties the row's group sets.
+
+   No z-index and no resting transform here: either would give every row a
+   stacking context, and a loose tile dragged off one row would pass under the
+   next. `slabIn` is why a day that opens with locked rows fades the slab in
+   along with its words. It lives on the base class, so it runs on mount and
+   never again; a lock toggled later is the background transition's job. */
+.tile-row {
+  border-radius: var(--r-md);
+  transition: transform 0.15s ease, background 0.2s ease, box-shadow 0.3s ease;
+  animation: slabIn 0.42s ease;
+}
+@keyframes slabIn {
+  from { background-color: transparent; box-shadow: none; }
+}
+.tile-row-locked {
+  background: var(--row-color);
+  box-shadow: 0 2px 8px var(--row-glow);
+}
+@media (hover: hover) {
+  .tile-row-locked:hover { transform: translateY(-2px); }
+}
+.tile-row-locked:active { transform: scale(0.985); }
+/* The lock flash: the glow flares while the slab pops. `slabIn` is repeated
+   because dropping it from the list here would run it again when this class
+   comes off. */
+.tile-row-pop {
+  box-shadow: 0 0 0 1px var(--row-color), 0 8px 26px var(--row-glow), 0 0 32px var(--row-glow);
+  animation: slabIn 0.42s ease, lockPop 0.45s ease;
+}
+
+/* A row picked up, by tap or by drag. It keeps its pastel (the ink fill says
+   "one tile") and takes the ring and the drop. The scale is inline, from
+   ROW_LIFT_SCALE. One below whatever is being dragged: a row held by tap
+   stays held while another row or a loose tile is carried over it, and on a
+   tie DOM order would decide which is on top. */
+.tile-row-held {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 3px var(--selected-ring), var(--selected-shadow);
+}
+/* Following the pointer, so no easing on what follows it. */
+.tile-row-dragging {
+  z-index: 2;
+  transition: none;
+}
+.tile-row-dragging .tile { cursor: grabbing; }
+/* The row it would trade with, lock line included. An outline and nothing
+   else: while a row is in the air every other row holds still, because
+   previewing the swap live moved rows the player hadn't chosen and was
+   disorienting to look at (December 2026). It sits 4px out, inside the
+   14px between rows, and reads around the smaller row held over it. */
+.row-target {
+  outline: 3px solid var(--selected-ring);
+  outline-offset: 4px;
+  border-radius: var(--r-md);
+}
+/* The settle, the tiles' own four classes over again for a whole row: one
+   frame re-seated with nothing easing, the words' own fills included (a slab
+   landing on loose tiles would otherwise fade through white), then both rows
+   lifted over the ones they cross, the dropped row on top. The displaced one
+   is out of hit-testing until it lands, as .tile-crossing is and for the same
+   reason; pointer-events inherits, so its tiles go with it. */
+.tile-row-seeded,
+.tile-row-seeded .tile {
+  transition: none;
+}
+.tile-row-settling {
+  position: relative;
+  z-index: 2;
+}
+.tile-row-arriving {
+  z-index: 3;
+}
+.tile-row-crossing {
+  pointer-events: none;
+}
 
 /* Drag-to-swap. Touch: a drag has to win over the browser's own pan gesture,
    and once a pan has started there is no taking it back, so panning is
-   declined up front on the tiles that can be dragged. Nothing is stranded —
-   the 4x4 board is sized to fit the viewport, the page around it is still
-   free to scroll, and a locked row's tiles can't be dragged so they keep
-   panning normally. `user-select` because a mouse drag across a board would
+   declined up front on every tile, a locked row's included now that the row
+   can be dragged. The page still pans from the lock lines, the gaps and
+   everything around the board, which is what a phone too short for the board
+   has to use (#34). `user-select` because a mouse drag across a board would
    otherwise sweep a selection through the words. */
-.tile:not([aria-disabled="true"]) {
+.tile {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
@@ -833,18 +914,16 @@ textarea:focus-visible {
   to   { opacity: 1; transform: none; }
 }
 
-/* One satisfying pop when a row locks — overshoot then settle for snap.
-   Attached by className while `flashing` is true (see App.jsx). The pop ends
+/* One satisfying pop when a row locks — overshoot then settle for snap. On the
+   slab (.tile-row-pop, above), attached while `flashing` is true (see
+   App.jsx), and small because the slab is the width of the board. The pop ends
    itself at 450ms; the 600ms `setFlashRow(null)` timeout that drops the class
-   is what ends the row's *glow* (the flared box-shadow the tile sets inline
-   while flashing), so shortening that timeout shortens the glow, not the pop. */
-.tile-pop {
-  animation: lockPop 0.45s ease;
-}
+   is what ends the row's *glow*, so shortening that timeout shortens the glow,
+   not the pop. */
 @keyframes lockPop {
   0%   { transform: scale(1); }
-  38%  { transform: scale(1.07); }
-  68%  { transform: scale(0.99); }
+  38%  { transform: scale(1.02); }
+  68%  { transform: scale(0.995); }
   100% { transform: scale(1); }
 }
 
@@ -864,16 +943,16 @@ textarea:focus-visible {
 /* Reduced motion, opted out one animation at a time rather than with a blanket
    `*` kill — so anything added later has to decide for itself.
 
-   Dropping each one is lossless. The three entrances (`tileIn`, `noticeIn`,
-   `sheetIn`) use a `both` fill, so the frame they hold is already the natural
-   style; `lockPop` is not an entrance and not filled, but its 0% and 100% are
-   both `scale(1)`, so removing it leaves the tile exactly where it ends up
-   anyway. The five selectors below are every transition in the app that has
+   Dropping each one is lossless. Three of the entrances (`tileIn`,
+   `noticeIn`, `sheetIn`) use a `both` fill, so the frame they hold is already
+   the natural style, and `slabIn` only ever animates towards it; `lockPop` is
+   not an entrance and not filled, but its 0% and 100% are both `scale(1)`, so
+   removing it leaves the slab exactly where it ends up anyway. The six selectors below are every transition in the app that has
    anything to drop — every `transition` declaration lives in this file, so
    none escapes inline (a row's lock line carries `className="btn row-line"`
-   and takes `.btn`'s), and the only two not listed are `.tile-dragging` and
-   `.tile-seeded`, which already set `transition: none` for everyone — the
-   first so a carried tile can keep up with the pointer, the second so the
+   and takes `.btn`'s), and the only ones not listed are `.tile-dragging`,
+   `.tile-seeded` and their two row counterparts, which already set `transition: none` for everyone — the
+   dragging pair so what's carried can keep up with the pointer, the other so the
    frame that re-seats a dropped swap doesn't animate. What follows that frame
    IS a transition, `.tile`'s own, and it is dropped here with the rest; App.jsx
    goes one step further and doesn't seed a swap at all under this preference,
@@ -895,10 +974,12 @@ textarea:focus-visible {
   .reveal,
   .notice,
   .sheet[open],
-  .tile-pop { animation: none; }
+  .tile-row,
+  .tile-row-pop { animation: none; }
 
   .btn,
   .tile,
+  .tile-row,
   .seg,
   .row-lock,
   .row-name { transition: none; }
@@ -907,10 +988,10 @@ textarea:focus-visible {
 /* Forced colours (Windows High Contrast; `forced-colors: active`). The user's
    palette replaces every colour the page sets and drops every box-shadow, so
    a state drawn only by a fill or a shadow vanishes (#31): the pressed day,
-   the picked-up and carried tile, a locked row's tiles, the drop target, the
-   saved-day dot, and both spinners' arcs, since every border comes out the
-   same colour. A system colour keyword survives, whether a rule here sets it
-   or a token resolves to it, even through an inline `var()`. So each state is
+   the picked-up and carried tile, a locked row's slab, a held row, the drop
+   target, the saved-day dot, and both spinners' arcs, since every border comes
+   out the same colour. A system colour keyword survives, whether a rule here
+   sets it or a token resolves to it, even through an inline `var()`. So each state is
    redrawn in the palette's own terms: Highlight for selection, GrayText for a
    control that takes no input. Nothing here applies outside forced colours. */
 @media (forced-colors: active) {
@@ -945,6 +1026,10 @@ textarea:focus-visible {
   button:focus-visible,
   a:focus-visible,
   textarea:focus-visible { outline-color: CanvasText; }
+  /* …drawn inside the tile on a locked one: it meets its neighbour halfway
+     over the gap (App.jsx), and the neighbour's border, opaque here, would
+     paint over a ring set outside. */
+  .tile-locked:focus-visible { outline-offset: -3px; }
   /* …except on a pressed segment, where the ring is tucked against the fill
      with no room for a gap, and a dark ring on a dark Highlight (as light
      palettes have) reads as one slightly bigger pill. Inside the fill, in
@@ -954,14 +1039,20 @@ textarea:focus-visible {
     outline-offset: -4px;
   }
 
-  /* A locked row's tiles take no input, so they are drawn the way the palette
-     draws a disabled button. Their colours are inline, which only !important
+  /* A locked row is one button-coloured slab with one edge round all four
+     words, where loose tiles are four buttons with an edge each. The palette
+     draws a border even where the page's is transparent, so the tiles' own are
+     painted into the slab. Those colours are inline, which only !important
      outranks. This is the stylesheet's one use of it, because forced colours
      is the one place a rule here has to beat the tiles' inline look. */
-  .tile[aria-disabled="true"] {
-    color: GrayText !important;
-    border-color: GrayText !important;
+  .tile-row-locked {
+    background: ButtonFace;
+    outline: 2px solid ButtonText;
   }
+  .tile-locked { border-color: ButtonFace !important; }
+  /* Picked up, and about to be traded with: both rings, redrawn. */
+  .tile-row-held { outline: 3px solid Highlight; outline-offset: 0; }
+  .row-target { outline-color: Highlight; }
   /* The notice's Retry is aria-disabled rather than disabled during a load
      (#32), so it misses the GrayText the palette gives a disabled button.
      Its colour comes from this stylesheet, not inline, so no !important. */

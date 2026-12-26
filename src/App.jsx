@@ -12,12 +12,16 @@ import {
   DRAG_LIFT_SCALE,
   DROP_TARGET_SCALE,
   dropTargetIndex,
-  isTileInPlay,
+  dropTargetRow,
   passedDragThreshold,
+  ROW_DRIFT,
+  ROW_LIFT_SCALE,
+  ROW_SCALES,
   SETTLE_GLIDE_MS,
   SETTLE_MS,
   settleTransforms,
   shouldCancelPointerPress,
+  swapRows,
   toPageRect,
 } from "./dragSwap.js";
 import { SITE_URL, sharePayload } from "./share.js";
@@ -57,6 +61,12 @@ const ROW_COLORS = [
 ];
 
 const STORAGE_KEY = "connections-puzzle";
+
+// The gap between a row's tiles and the width of a tile's border, in px. Named
+// because a locked row's tiles widen their borders to cover the gap (see the
+// tile render), so the two styles and that sum have to agree.
+const TILE_GAP = 6;
+const TILE_BORDER = 1.5;
 
 const OFFICIAL_GAME_URL = "https://www.nytimes.com/games/connections";
 
@@ -157,6 +167,15 @@ const nextSwapNote = (prev, key, text) => ({
   id: (prev?.id ?? 0) + 1,
 });
 
+// Every element's box in page coordinates (see toPageRect); null for one that
+// hasn't mounted.
+const pageRects = (elements) =>
+  elements.map((el) =>
+    el ? toPageRect(el.getBoundingClientRect(), window.scrollX, window.scrollY) : null,
+  );
+
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 // The Appearance preference. <html data-theme> always holds the *resolved*
 // scheme: the pre-paint script in index.html stamps it before the first frame,
 // and this hook owns it from then on — re-stamping when the preference changes
@@ -241,14 +260,23 @@ export default function ConnectionsOrganizer() {
   // when a board is on screen, or inside the empty state when there is none.
   const [loadError, setLoadError] = useState(null);
   const [selected, setSelected] = useState(null);
+  // The locked row picked up by tap, or null: the row counterpart of
+  // `selected`, and never set at the same time as it.
+  const [heldRow, setHeldRow] = useState(null);
+  // Whether a row has been traded since the app opened. Until it has, the
+  // hint teaches the gesture, since nothing else on screen shows it.
+  const [rowMoved, setRowMoved] = useState(false);
   // The last swap in words, for a screen reader: { key, text, id }. Every
   // swap writes one, tap or drag, and the hint's live region speaks it (#32).
   // A keyboard swap is why: it leaves focus on a tile whose word has just
   // changed, and nothing else says so. Keyed to the board it happened on, so
   // a tap swap whose 200ms commit lands after a day switch never speaks over
-  // the new board. Cleared when a tile is picked up by tap, a shuffle moves
-  // the words, or a board lands (which also keeps a late note off the old
-  // board after a switch back); a committed drag replaces it. Built by
+  // the new board. Cleared when a tile or a row is picked up by tap, a row
+  // drag starts, a lock is toggled, the board is reset, a shuffle moves the
+  // words, or a board lands (which also keeps a late note off the old board
+  // after a switch back); a committed drag replaces it. The region is atomic,
+  // so a note left standing would be read out again whenever the resting text
+  // after it changed, which it does with the locks and with a row drag. Built by
   // nextSwapNote: `id` re-keys the spoken span and the text toggles a
   // trailing no-break space, so a note repeating the last one's words (a drag
   // straight back) is both a new node and new text, and still announced.
@@ -259,15 +287,16 @@ export default function ConnectionsOrganizer() {
   // DRAG_THRESHOLD_PX — a press that hasn't is still a tap and renders like
   // one. { from, dx, dy, over }: the tile being carried, how far it has
   // travelled from the press, and the tile it would land on (null when the
-  // release point wouldn't swap anything). The bookkeeping that doesn't need a
-  // render — pointer id, press origin, the measured tile boxes — lives in
-  // dragRef instead.
+  // release point wouldn't swap anything). A locked row travels as one piece:
+  // then `rows` is true and `from`/`over` are row numbers. The bookkeeping
+  // that doesn't need a render — pointer id, press origin, the measured boxes —
+  // lives in dragRef instead.
   const [drag, setDrag] = useState(null);
-  // The settle after a committed drop, or null. The swap is already in the
-  // store by the time this is set — this is only what the two tiles LOOK like
-  // on the way to their new cells. { from, over, seeds, phase }: the two
-  // indices that traded, the pair of transforms from settleTransforms, and
-  // which of the three phases is on screen.
+  // The settle after a committed drop or a row trade made by tap, or null. The
+  // swap is already in the store by the time this is set — this is only what
+  // the two tiles LOOK like on the way to their new cells. { from, over, seeds,
+  // phase }: the two indices that traded, the pair of transforms from
+  // settleTransforms, and which of the three phases is on screen.
   //
   // Phase one ("seeded", one frame) renders both tiles at the seeds, wearing
   // the looks they had on the last held frame, with the transition off — the
@@ -281,6 +310,12 @@ export default function ConnectionsOrganizer() {
   // its own cell, so a press meant for a cell it is crossing reaches the tile
   // resting under it — and takes presses again at "landed". Then this clears
   // to null.
+  //
+  // A row's settle is the same thing with `rows` true and row numbers for
+  // indices. A trade made by tap settles as a drop does, from no travel, so
+  // the two rows cross. A row let go on nothing settles too, onto itself
+  // (from === over): a slab the width of the board gliding home has to stay
+  // above the rows it crosses, which a plain transition wouldn't give it.
   const [settle, setSettle] = useState(null);
   const [manualText, setManualText] = useState("");
   const [manualError, setManualError] = useState(null);
@@ -293,10 +328,11 @@ export default function ConnectionsOrganizer() {
   const autoLoadedRef = useRef(false);
   const fetchAbortRef = useRef(null);
   // The live press, from pointerdown to pointerup: { pointerId, key, from,
-  // startX, startY, rects }. `key` is the board the press started on, so the
-  // swap it ends in takes the same same-day guard a tap swap does. `rects` is
-  // null until the press clears the drag threshold and doubles as the "this
-  // is a drag now" flag.
+  // startX, startY, rects, rows }. `rows` is true when the press landed on a
+  // locked row, whose `from` is then a row number. `key` is the board the
+  // press started on, so the swap it ends in takes the same same-day guard a
+  // tap swap does. `rects` is null until the press clears the drag threshold
+  // and doubles as the "this is a drag now" flag.
   const dragRef = useRef(null);
   // Set for one task after a drag ends, to swallow the click that follows it.
   const suppressClickRef = useRef(false);
@@ -306,6 +342,7 @@ export default function ConnectionsOrganizer() {
   // it.
   const settleTimersRef = useRef({ raf: 0, timeout: 0 });
   const tileRefs = useRef([]);
+  const rowRefs = useRef([]);
   const gridRef = useRef(null);
   const segsRef = useRef(null);
   const overflowRef = useRef(null);
@@ -492,6 +529,7 @@ export default function ConnectionsOrganizer() {
     setLaunching(false);
     setLoadError(null);
     setSelected(null);
+    setHeldRow(null);
     setSwapNote(null);
   }, [moveFocusOffNotice]);
 
@@ -619,17 +657,69 @@ export default function ConnectionsOrganizer() {
     });
   }, []);
 
+  // Start a row's settle from where it was let go (see `settle`). Skipped when
+  // the board it belongs to is no longer the one on screen, and under reduced
+  // motion, for the reasons given at the tile drop in handleTilePointerUp.
+  const settleRow = useCallback((rects, from, over, dx, dy, key) => {
+    if (key !== activeKey || prefersReducedMotion()) return;
+    setSettle({
+      rows: true,
+      from,
+      over,
+      seeds: settleTransforms(rects, from, over, dx, dy, ROW_SCALES),
+      phase: "seeded",
+    });
+  }, [activeKey]);
+
+  // The one place two rows trade, shared by tap and drag, with commitSwap's
+  // same-day guard. The locks go with the words (see swapRows).
+  const commitRowSwap = useCallback((rects, from, over, dx, dy, key) => {
+    setStore((s) => (s.active === key ? updateActive(s, swapRows(s.boards[key], from, over)) : s));
+    setSwapNote((prev) =>
+      nextSwapNote(prev, key, `Swapped ${ROW_COLORS[from].name} row with ${ROW_COLORS[over].name} row.`),
+    );
+    settleRow(rects, from, over, dx, dy, key);
+    setSelected(null);
+    setHeldRow(null);
+    // The flash belongs to the row that was just locked, and it has left.
+    setFlashRow(null);
+    setRowMoved(true);
+  }, [settleRow]);
+
+  // A tap on a locked row, or on any row while one is held: pick it up, put it
+  // down, or trade the two.
+  const tapRow = useCallback((row) => {
+    // The same two bails as handleTap's, for the lock lines, which call this
+    // directly while a row is held.
+    if (dragRef.current || swapAnim) return;
+    if (heldRow === null) {
+      setSelected(null);
+      setSwapNote(null);
+      setHeldRow(row);
+    } else if (heldRow === row) {
+      setHeldRow(null);
+    } else {
+      commitRowSwap(pageRects(rowRefs.current), heldRow, row, 0, 0, activeKey);
+    }
+  }, [heldRow, swapAnim, activeKey, commitRowSwap]);
+
   const handleTap = useCallback((index) => {
     // A drag just ended: pointer capture retargets its trailing click to the
     // tile the drag started on, and a drag is not a tap — it has already
     // committed (or deliberately cancelled) its own swap.
     if (suppressClickRef.current) return;
+    // A pointer press is still in progress, so this click came from somewhere
+    // else: Enter on a focused tile, or a second pointing device. Acting on it
+    // would race the drop for the same tiles or rows (#41). An ordinary tap is
+    // unaffected: its pointerup clears dragRef before its click arrives.
+    if (dragRef.current) return;
     // A swap is in flight for 200ms; a tap during it would queue a second swap
     // against positions that are about to change. Ignore it.
     if (swapAnim) return;
     const row = Math.floor(index / 4);
-    if (lockedRows[row]) return;
-    if (selected === null) {
+    if (heldRow !== null || lockedRows[row]) {
+      tapRow(row);
+    } else if (selected === null) {
       setSelected(index);
       setSwapNote(null);
     } else if (selected === index) {
@@ -647,7 +737,7 @@ export default function ConnectionsOrganizer() {
         setSelected(null);
       }, 200);
     }
-  }, [selected, lockedRows, activeKey, swapAnim, commitSwap, tiles]);
+  }, [selected, heldRow, lockedRows, activeKey, swapAnim, commitSwap, tapRow, tiles]);
 
   // Drag-to-swap. Pointer Events rather than HTML5 drag-and-drop, which never
   // fires for a finger; `setPointerCapture` from the press rather than from
@@ -665,20 +755,24 @@ export default function ConnectionsOrganizer() {
     if (swapAnim) return;
     // First pointer wins. A second finger (or a resting palm) landing on a
     // tile while one is already down is ignored rather than replacing the
-    // press, which would strand the first finger's tile mid-air. That is all
-    // this guarantees: the refused contact's pointerdown returns before
-    // setting anything, so nothing here suppresses a click for it — Chrome
-    // and Safari don't synthesize a tap for a contact that lands while
-    // another is down, and that is the browser's doing, not ours. A press
-    // from the SAME pointer id is taken over instead: one pointer can't go
-    // down twice without coming up, so its earlier press can only be an
-    // orphan whose release never reached the tile (see cancelPress).
+    // press, which would strand the first finger's tile mid-air. A click from
+    // the refused contact is refused too while the first press is live, by
+    // handleTap's dragRef guard (#41). One arriving after that press ends
+    // isn't suppressed by anything here — Chrome and Safari don't synthesize
+    // a tap for a contact that lands while another is down, and that is the
+    // browser's doing, not ours. A press from the SAME pointer id is taken
+    // over instead: one pointer can't go down twice without coming up, so its
+    // earlier press can only be an orphan whose release never reached the tile
+    // (see cancelPress).
     if (dragRef.current && dragRef.current.pointerId !== e.pointerId) return;
-    if (!isTileInPlay(index, lockedRows)) return;
+    // On a locked row the press takes hold of the whole row.
+    const row = Math.floor(index / 4);
+    const rows = lockedRows[row];
     dragRef.current = {
       pointerId: e.pointerId,
       key: activeKey,
-      from: index,
+      rows,
+      from: rows ? row : index,
       startX: e.clientX + window.scrollX,
       startY: e.clientY + window.scrollY,
       rects: null,
@@ -701,14 +795,29 @@ export default function ConnectionsOrganizer() {
       // scroll partway through can't desync them.
       //
       // The box read is the CELL's (the .reveal around the tile — the same
-      // box, since the tile fills it border-box), never the tile's: a tile
-      // can be mid-transform when this runs — the :active scale of the press
-      // itself, a hover lift, or the settle of a drop 100ms ago still gliding
+      // box for a loose tile, which fills it border-box), never the tile's: a
+      // tile can be mid-transform when this runs — the :active scale of the
+      // press itself, a hover lift, or the settle of a drop 100ms ago still gliding
       // across the board — and a rect read through that would put the tile
       // somewhere it isn't and land a later drop on the wrong index.
-      press.rects = tileRefs.current.map((el) =>
-        el ? toPageRect(el.parentElement.getBoundingClientRect(), window.scrollX, window.scrollY) : null,
+      // For a row it's the row's group, which never moves either: only the
+      // tiles' wrapper inside it does.
+      press.rects = pageRects(
+        press.rows ? rowRefs.current : tileRefs.current.map((el) => el?.parentElement),
       );
+      // A row drag changes the hint, which would read the last swap out again.
+      if (press.rows) setSwapNote(null);
+    }
+    if (press.rows) {
+      const dy = y - press.startY;
+      setDrag({
+        rows: true,
+        from: press.from,
+        dx: (x - press.startX) * ROW_DRIFT,
+        dy,
+        over: dropTargetRow(press.rects, x, dy, press.from, lockedRows),
+      });
+      return;
     }
     setDrag({
       from: press.from,
@@ -736,6 +845,14 @@ export default function ConnectionsOrganizer() {
 
     const x = e.clientX + window.scrollX;
     const y = e.clientY + window.scrollY;
+    if (press.rows) {
+      const dx = (x - press.startX) * ROW_DRIFT;
+      const dy = y - press.startY;
+      const row = dropTargetRow(press.rects, x, dy, press.from, lockedRows);
+      if (row === null) settleRow(press.rects, press.from, press.from, dx, dy, press.key);
+      else commitRowSwap(press.rects, press.from, row, dx, dy, press.key);
+      return;
+    }
     const over = dropTargetIndex(press.rects, x, y, press.from, lockedRows);
     // Released on nothing that can take it — off the board, back on the tile
     // it came from, on a locked row, or with its own row locked under it
@@ -763,8 +880,7 @@ export default function ConnectionsOrganizer() {
     // lands both tiles at rest in their new cells with the right words, which
     // is what that preference asks for, and seeding would only hold the held
     // picture on screen for one frame more.
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (press.key === activeKey && !reduceMotion) {
+    if (press.key === activeKey && !prefersReducedMotion()) {
       setSettle({
         from: press.from,
         over,
@@ -775,9 +891,11 @@ export default function ConnectionsOrganizer() {
     // The drag wins over a pending tap. A tile selected by tap and then left
     // alone while a different pair was dragged is a stale pick-up: the board
     // under it has changed, so clear it rather than let the next tap swap
-    // against a position the player didn't choose.
+    // against a position the player didn't choose. A row held by tap goes the
+    // same way.
     setSelected(null);
-  }, [lockedRows, commitSwap, activeKey, tiles]);
+    setHeldRow(null);
+  }, [lockedRows, commitSwap, commitRowSwap, settleRow, activeKey, tiles]);
 
   // Run the settle, a phase at a time: unseed on the next frame, hold the
   // glide, then end it.
@@ -839,8 +957,8 @@ export default function ConnectionsOrganizer() {
   }, []);
 
   // A refused second contact can still cancel on the tile it landed on (for
-  // example, a locked tile the browser claims for scrolling). It must not end
-  // the first pointer's live press.
+  // example, when the system takes that touch away). It must not end the first
+  // pointer's live press.
   const handleTilePointerCancel = useCallback((e) => {
     const press = dragRef.current;
     if (!press || !shouldCancelPointerPress(press.pointerId, e.pointerId)) return;
@@ -860,11 +978,25 @@ export default function ConnectionsOrganizer() {
     return () => window.removeEventListener("blur", cancelPress);
   }, [cancelPress]);
 
+  // Escape puts down whatever a tap picked up, tile or row.
+  useEffect(() => {
+    const putDown = (e) => {
+      if (e.key !== "Escape" || swapAnim) return;
+      setSelected(null);
+      setHeldRow(null);
+    };
+    window.addEventListener("keydown", putDown);
+    return () => window.removeEventListener("keydown", putDown);
+  }, [swapAnim]);
+
   const toggleLock = useCallback((rowIdx) => {
     if (!lockedRows[rowIdx]) {
+      // A tile picked up in this row is part of the slab now.
+      setSelected((sel) => (sel !== null && Math.floor(sel / 4) === rowIdx ? null : sel));
       setFlashRow(rowIdx);
       setTimeout(() => setFlashRow(null), 600);
     }
+    setSwapNote(null);
     setStore((s) => {
       const active = s.active && s.boards[s.active];
       if (!active) return s;
@@ -877,6 +1009,8 @@ export default function ConnectionsOrganizer() {
   const resetBoard = useCallback(() => {
     setStore(resetActive);
     setSelected(null);
+    setHeldRow(null);
+    setSwapNote(null);
   }, []);
 
   const shuffleUnlocked = useCallback(() => {
@@ -900,6 +1034,7 @@ export default function ConnectionsOrganizer() {
       return updateActive(s, { tiles: next });
     });
     setSelected(null);
+    setHeldRow(null);
     setSwapNote(null);
   }, [swapAnim]);
 
@@ -1129,6 +1264,31 @@ export default function ConnectionsOrganizer() {
               const flashing = flashRow === rowIdx;
               const color = ROW_COLORS[rowIdx];
 
+              // A locked row in motion, or about to be. The states are the
+              // tiles' own (below), a size up: carried, held by tap, the row
+              // a drop would trade with, and the two rows of a settle — of
+              // which a cancelled drag has only the arriving one.
+              const rowDragging = Boolean(drag?.rows) && drag.from === rowIdx;
+              const rowTarget = Boolean(drag?.rows) && drag.over === rowIdx;
+              const rowSettle = settle?.rows ? settle : null;
+              const rowArriving = rowSettle?.over === rowIdx;
+              const rowDisplaced = rowSettle?.from === rowIdx && !rowArriving;
+              const rowSettling = rowArriving || rowDisplaced;
+              const rowSeeded = rowSettling && rowSettle.phase === "seeded";
+              const rowHeld = rowDragging || heldRow === rowIdx || (rowSeeded && rowArriving);
+              // On the seed frame the slab still wears the colour its words
+              // came from; the background transition takes it to this row's.
+              const slabColor = rowSeeded
+                ? ROW_COLORS[rowArriving ? rowSettle.from : rowSettle.over]
+                : color;
+              const rowTransform = rowSeeded
+                ? (rowArriving ? rowSettle.seeds.arriving : rowSettle.seeds.displaced)
+                : rowDragging
+                ? `translate(${drag.dx}px, ${drag.dy}px) scale(${ROW_LIFT_SCALE})`
+                : heldRow === rowIdx
+                ? `scale(${ROW_LIFT_SCALE})`
+                : undefined;
+
               return (
                 // Each row is a lock line — one bar on a tint of the row's
                 // pastel, the padlock in a cell at its leading end and the
@@ -1138,19 +1298,30 @@ export default function ConnectionsOrganizer() {
                 // that lands on the name locks the row as surely as one that
                 // finds the padlock. It's styled in index.css (.row-line /
                 // .row-lock / .row-name) and takes the row's pastel from the
-                // two custom properties set here, so ROW_COLORS stays the one
-                // place in the code the pastels are written.
+                // custom properties set here, so ROW_COLORS stays the one
+                // place in the code the pastels are written. (--row-glow is
+                // the locked slab's, .tile-row-locked.)
                 <div
                   key={rowIdx}
+                  ref={el => (rowRefs.current[rowIdx] = el)}
                   role="group"
                   aria-label={`${color.name} row`}
-                  style={{ "--row-color": color.bg, "--row-text": color.text }}
+                  className={rowTarget ? "row-target" : undefined}
+                  style={{ "--row-color": color.bg, "--row-text": color.text, "--row-glow": color.glow }}
                 >
                   <button
                     className="btn row-line"
                     aria-pressed={locked}
-                    aria-label={`Lock ${color.name} row`}
-                    onClick={() => toggleLock(rowIdx)}
+                    // While a row is held by tap, this line belongs to a row
+                    // to swap with like the tiles under it: thumbs land here
+                    // as often as there, and unlocking the row they were
+                    // aiming for would be the wrong surprise.
+                    aria-label={
+                      heldRow === null ? `Lock ${color.name} row`
+                        : heldRow === rowIdx ? `Put down ${color.name} row`
+                        : `Swap with ${color.name} row`
+                    }
+                    onClick={() => (heldRow === null ? toggleLock(rowIdx) : tapRow(rowIdx))}
                   >
                     {/* The padlock restates aria-pressed, and the aria-label
                         above says what the button does, so it stays hidden.
@@ -1162,13 +1333,33 @@ export default function ConnectionsOrganizer() {
                     <span className="row-name">{color.name}</span>
                   </button>
 
-                  <div style={styles.tileRow}>
+                  <div
+                    className={[
+                      "tile-row",
+                      locked && "tile-row-locked",
+                      // Not on a row in motion: the pop is an animation, and
+                      // an animated transform outranks the inline one. Nor on
+                      // one unlocked again before its flash ran out.
+                      locked && flashing && !rowHeld && !rowSettling && "tile-row-pop",
+                      rowHeld && "tile-row-held",
+                      rowDragging && "tile-row-dragging",
+                      rowSettling && "tile-row-settling",
+                      rowSeeded && "tile-row-seeded",
+                      rowArriving && "tile-row-arriving",
+                      rowDisplaced && rowSettle.phase !== "landed" && "tile-row-crossing",
+                    ].filter(Boolean).join(" ")}
+                    style={{
+                      ...styles.tileRow,
+                      transform: rowTransform,
+                      ...(rowSeeded && { "--row-color": slabColor.bg, "--row-glow": slabColor.glow }),
+                    }}
+                  >
                     {[0, 1, 2, 3].map(colIdx => {
                       const idx = rowIdx * 4 + colIdx;
                       const isSelected = selected === idx;
                       const isSwapping = swapAnim && (swapAnim.a === idx || swapAnim.b === idx);
-                      const isDragging = drag?.from === idx;
-                      const isDropTarget = drag?.over === idx;
+                      const isDragging = !drag?.rows && drag?.from === idx;
+                      const isDropTarget = !drag?.rows && drag?.over === idx;
                       // The two tiles of a dropped swap, on their way to their
                       // new cells: the one that took the carried word and the
                       // one that took the target's. `isSeeded` is true only for
@@ -1178,8 +1369,8 @@ export default function ConnectionsOrganizer() {
                       // that aren't its own, where index.css drops it out of
                       // hit-testing so a press meant for one of them reaches
                       // the tile resting underneath.
-                      const isArriving = settle?.over === idx;
-                      const isDisplaced = settle?.from === idx;
+                      const isArriving = !settle?.rows && settle?.over === idx;
+                      const isDisplaced = !settle?.rows && settle?.from === idx;
                       const isSettling = isArriving || isDisplaced;
                       const isSeeded = isSettling && settle.phase === "seeded";
                       const isCrossing = isDisplaced && settle.phase !== "landed";
@@ -1188,9 +1379,10 @@ export default function ConnectionsOrganizer() {
                       // last tile doesn't lag noticeably behind the first.
                       const revealDelay = Math.min(idx * 22, 330);
 
-                      // Precedence mirrors the original: locked fill wins over the
-                      // selected (picked-up) state; flashing only deepens a locked
-                      // tile's glow. A carried tile reads as picked up, because it
+                      // A locked row's tiles paint nothing but their words: the
+                      // slab behind them (.tile-row-locked) has the pastel and
+                      // the glow, so the four read as one piece, and it is what
+                      // moves. Locked wins over every state below it. A carried tile reads as picked up, because it
                       // is — the fill a tap gives, on a ring of its own (below).
                       // A drop target keeps its resting fill and takes only a
                       // ring, so it reads as "here", not as a second thing
@@ -1208,12 +1400,10 @@ export default function ConnectionsOrganizer() {
                       // drop target's ring (.tile-selected / .tile-target).
                       let selectedFill = false, targetRing = false;
                       if (locked) {
-                        bg = color.bg;
+                        bg = "transparent";
                         fg = color.text;
                         borderColor = "transparent";
-                        boxShadow = flashing
-                          ? `0 0 0 1px ${color.bg}, 0 8px 26px ${color.glow}, 0 0 32px ${color.glow}`
-                          : `0 2px 8px ${color.glow}`;
+                        boxShadow = "none";
                       } else if (isDragging || (isSeeded && isArriving)) {
                         // The seed frame wears the last held frame's looks as
                         // well as its positions: the arriving tile stands in
@@ -1257,9 +1447,9 @@ export default function ConnectionsOrganizer() {
                       }
                       // Selected tiles lift (you "pick them up"); a dragged tile
                       // follows the pointer; the partner tile tucks during the
-                      // swap. Resting and locked tiles get no inline transform
-                      // so the CSS `.tile:hover` lift can apply (an inline
-                      // transform would always win over it).
+                      // swap. Resting tiles get no inline transform so the CSS
+                      // `.tile:hover` lift can apply (an inline transform would
+                      // always win over it).
                       //
                       // The two drag scales are a pair, and swapping them round
                       // would cost the drop-target ring: carry the tile at the
@@ -1286,6 +1476,24 @@ export default function ConnectionsOrganizer() {
                         ? (isArriving ? settle.seeds.arriving : settle.seeds.displaced)
                         : liftTransform;
 
+                      // The slab paints the gaps between its tiles, so a press
+                      // there has to take hold of the row as well. Each tile
+                      // of a locked row reaches halfway over the gaps beside
+                      // it, in transparent border: that leaves clientWidth
+                      // (what fitTileFonts measures) and the word's centre
+                      // where they were. Interior edges only, so in forced
+                      // colours the tiles don't cover the slab's outline, and
+                      // square where two tiles meet, because hit-testing
+                      // follows the radius and rounded corners would leave a
+                      // notch that belongs to neither. An unlocked tile sets
+                      // the same properties, at zero reach, because React
+                      // removing a longhand would clash with the shorthands in
+                      // styles.tile.
+                      const reachLeft = locked && colIdx > 0 ? TILE_GAP / 2 : 0;
+                      const reachRight = locked && colIdx < 3 ? TILE_GAP / 2 : 0;
+                      const radiusLeft = reachLeft ? 0 : "var(--r-md)";
+                      const radiusRight = reachRight ? 0 : "var(--r-md)";
+
                       return (
                         <div
                           key={idx}
@@ -1295,7 +1503,7 @@ export default function ConnectionsOrganizer() {
                           <button
                             className={[
                               "tile",
-                              flashing && "tile-pop",
+                              locked && "tile-locked",
                               isDragging && "tile-dragging",
                               isSettling && "tile-settling",
                               isSeeded && "tile-seeded",
@@ -1308,13 +1516,10 @@ export default function ConnectionsOrganizer() {
                             // Still just the tap state: a drag is a gesture in
                             // flight, not a toggle, and it clears itself on
                             // release, so it must not claim to be pressed.
-                            aria-pressed={isSelected}
-                            // A locked row's tiles ignore taps (handleTap returns
-                            // early) and can neither be dragged nor take a drop
-                            // (isTileInPlay). aria-disabled rather than disabled:
-                            // the words still have to be readable from the
-                            // keyboard.
-                            aria-disabled={locked}
+                            // All four of a held row's tiles say so: each is a
+                            // toggle for the same thing.
+                            aria-pressed={isSelected || heldRow === rowIdx}
+                            aria-describedby={locked ? "locked-tile-note" : undefined}
                             onClick={() => handleTap(idx)}
                             onPointerDown={(e) => handleTilePointerDown(idx, e)}
                             onPointerMove={handleTilePointerMove}
@@ -1322,6 +1527,14 @@ export default function ConnectionsOrganizer() {
                             onPointerCancel={handleTilePointerCancel}
                             style={{
                               ...styles.tile,
+                              width: `calc(100% + ${reachLeft + reachRight}px)`,
+                              marginLeft: -reachLeft,
+                              borderLeftWidth: TILE_BORDER + reachLeft,
+                              borderRightWidth: TILE_BORDER + reachRight,
+                              borderTopLeftRadius: radiusLeft,
+                              borderBottomLeftRadius: radiusLeft,
+                              borderTopRightRadius: radiusRight,
+                              borderBottomRightRadius: radiusRight,
                               background: bg,
                               color: fg,
                               borderColor,
@@ -1380,6 +1593,10 @@ export default function ConnectionsOrganizer() {
           </div>
         )}
 
+        {/* What a locked row's tiles do when pressed, for a screen reader: the
+            words look fused, but nothing in the markup says so. */}
+        {board && <span id="locked-tile-note" hidden>Moves the whole row</span>}
+
         {/* The whole spoken account of a day switch, from one element that is
             always mounted: a live region has to be in the DOM before its text
             arrives, or the arrival isn't announced. It alternates
@@ -1403,8 +1620,9 @@ export default function ConnectionsOrganizer() {
         {/* Always rendered, for the same reason: the hint flips to the swap
             instruction the moment a tile is picked up, and that flip is only
             announced if the region was already there. It also speaks a swap,
-            ahead of the resting instruction (which a tap swap flips back to
-            and a drag leaves in place), rather than the status above: that
+            ahead of the resting instruction (which a tap swap flips back to,
+            a tile drag leaves in place and a row drag swaps for its own until
+            it's let go), rather than the status above: that
             one carries a failed load for as long as the notice shows, so a
             swap there would either have to wait for the failure to clear or
             read the failure out again with it. Atomic so the two sentences
@@ -1412,6 +1630,13 @@ export default function ConnectionsOrganizer() {
         <p style={styles.boardHint} aria-live="polite" aria-atomic="true">
           {!board ? (
             ""
+          ) : drag?.rows ? (
+            // First, because a tile or another row can still be held by tap
+            // while a row is dragged. The outline says which row; this says
+            // that letting go is what does it.
+            drag.over === null
+              ? "Drag onto the row to swap with"
+              : `Let go to swap ${ROW_COLORS[drag.from].name} with ${ROW_COLORS[drag.over].name}`
           ) : selected !== null ? (
             <>
               {/* The arrow points up at the picked-up tile on screen and is
@@ -1420,6 +1645,8 @@ export default function ConnectionsOrganizer() {
               <ArrowUpIcon className="icon-before" />
               Tap another tile to swap
             </>
+          ) : heldRow !== null ? (
+            "Tap another row to swap"
           ) : (
             <>
               {/* Spoken, not shown: a sighted player watches the two tiles
@@ -1427,7 +1654,11 @@ export default function ConnectionsOrganizer() {
               {swapNote && swapNote.key === activeKey && (
                 <span key={swapNote.id} className="sr-only">{swapNote.text} </span>
               )}
-              Tap a tile to select, then another to swap
+              {!lockedRows.some(Boolean)
+                ? "Tap a tile to select, then another to swap"
+                : rowMoved
+                ? "Tap a tile or a locked row, then another to swap"
+                : "Locked rows move as one: drag one onto another"}
             </>
           )}
         </p>
@@ -1560,6 +1791,7 @@ export default function ConnectionsOrganizer() {
             <li>Today's words load automatically. Switch to yesterday's or the day before from the header.</li>
             <li>Tap two tiles to swap them, or drag one onto another. Group words you think share a category into the same row.</li>
             <li>Tap a row's colour bar to lock in a group you're sure of, then enter your guesses on the official NYT game.</li>
+            <li>A locked row moves as one piece. Drag it onto another row and the two sets of words trade colours.</li>
           </ol>
           <p style={styles.howNote}>
             Nothing leaves your device except the request for the day's words.
@@ -1686,18 +1918,20 @@ const styles = {
     // at 0 keeps all four columns equal and lets the word overflow its cell,
     // which is exactly what fitTileFonts measures and shrinks to fit.
     gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-    gap: 6,
+    gap: TILE_GAP,
   },
   tileCell: {
     aspectRatio: "1",
   },
   tile: {
+    // width, the side borders and the corners are set again in the tile
+    // render, which widens a locked tile over the gaps beside it.
     width: "100%",
     height: "100%",
-    border: "1.5px solid transparent",
+    border: `${TILE_BORDER}px solid transparent`,
     borderRadius: "var(--r-md)",
-    // cursor lives in index.css (.tile): a locked row's tiles need a variant,
-    // and an inline value would win over it.
+    // cursor lives in index.css (.tile): a carried tile or row needs
+    // `grabbing`, and an inline value would win over it.
     fontWeight: 700,
     fontFamily: "var(--font)",
     textTransform: "uppercase",

@@ -13,15 +13,43 @@ import {
   DRAG_THRESHOLD_PX,
   DROP_TARGET_SCALE,
   dropTargetIndex,
+  dropTargetRow,
   isTileInPlay,
   passedDragThreshold,
+  ROW_LIFT_SCALE,
+  ROW_SCALES,
+  ROW_SIDE_SLOP_PX,
   SETTLE_GLIDE_MS,
   SETTLE_MS,
   settleTransforms,
   shouldCancelPointerPress,
+  swapRows,
   tileIndexAt,
   toPageRect,
 } from "./dragSwap.js";
+
+const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+const app = readFileSync(new URL("./App.jsx", import.meta.url), "utf8");
+
+// Every style rule in index.css, in order, comments gone. A rule is a brace
+// pair with none inside it, so those in an @media block are read like the rest.
+const cssRules = [
+  ...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g),
+].map(([, selector, body]) => ({ selector: selector.trim().replace(/\s+/g, " "), body }));
+
+// Every value the rules matching `selector` give `prop`, with where each sits
+// in the stylesheet. A property's longhands count: `transition-duration`
+// overrides `transition` as surely as a second `transition` does.
+const declared = (selector, prop) =>
+  cssRules.flatMap((rule, at) =>
+    selector.test(rule.selector)
+      ? [...rule.body.matchAll(new RegExp(`(?<![-\\w])${prop}(?:-[a-z-]+)?\\s*:\\s*([^;]+)`, "g"))].map(
+          ([, value]) => ({ selector: rule.selector, value: value.trim(), at }),
+        )
+      : [],
+  );
+// `.tile` itself or any `.tile-*`, anywhere in the selector.
+const ANY_TILE = /\.tile(?!\w)/;
 
 const NO_LOCKS = [false, false, false, false];
 
@@ -260,6 +288,129 @@ describe("settleTransforms", () => {
   });
 });
 
+// The four row blocks as App.jsx measures them on a 390px phone: 370 wide, 124
+// tall (a 30px lock line, 6px, an 88px tile: four of them and three 6px gaps
+// make the 370), 14 apart.
+function rowBlocks({ offsetX = 10, offsetY = 60 } = {}) {
+  return Array.from({ length: 4 }, (_, r) => {
+    const top = offsetY + r * 138;
+    return { left: offsetX, right: offsetX + 370, top, bottom: top + 124 };
+  });
+}
+
+describe("dropTargetRow", () => {
+  const rects = rowBlocks();
+  const ALL = [true, true, true, true];
+  const at = (dy, from = 0, locks = ALL, x = 200) => dropTargetRow(rects, x, dy, from, locks);
+
+  it("names the row the carried one is over", () => {
+    expect(at(138)).toBe(1);
+    expect(at(276)).toBe(2);
+    expect(at(414)).toBe(3);
+    expect(at(-276, 3)).toBe(1);
+  });
+
+  it("stays null until the row is nearer another place than its own", () => {
+    expect(at(0)).toBeNull();
+    expect(at(68)).toBeNull();
+    expect(at(70)).toBe(1);
+  });
+
+  it("has no dead band: from the first target to the last there is always one", () => {
+    for (let dy = 70; dy <= 414; dy++) expect(at(dy), `at ${dy}`).not.toBeNull();
+  });
+
+  it("cancels past either end of the board", () => {
+    expect(at(414 + 60)).toBe(3);
+    expect(at(414 + 90)).toBeNull();
+    expect(at(-138 - 90, 1)).toBeNull();
+  });
+
+  it("cancels once the pointer is well off to one side, not on a drift", () => {
+    expect(at(138, 0, ALL, 380 + ROW_SIDE_SLOP_PX)).toBe(1);
+    expect(at(138, 0, ALL, 381 + ROW_SIDE_SLOP_PX)).toBeNull();
+    expect(at(138, 0, ALL, 10 - ROW_SIDE_SLOP_PX)).toBe(1);
+    expect(at(138, 0, ALL, 9 - ROW_SIDE_SLOP_PX)).toBeNull();
+    // Not in terms of the constant, so a slop of 0 can't pass: the screen's own
+    // edge is 10px outside the board, and a thumb there still lands.
+    expect(at(138, 0, ALL, 0)).toBe(1);
+  });
+
+  it("lands on a loose row as well as a locked one", () => {
+    expect(at(138, 0, [true, false, false, true])).toBe(1);
+  });
+
+  it("cancels when the carried row was unlocked under the drag", () => {
+    expect(at(138, 0, [false, true, true, true])).toBeNull();
+  });
+
+  it("does nothing without the source's rect, and skips any other that's missing", () => {
+    const without = (hole) => rects.map((rect, row) => (row === hole ? null : rect));
+    expect(dropTargetRow(without(0), 200, 138, 0, ALL)).toBeNull();
+    expect(dropTargetRow(without(1), 200, 276, 0, ALL)).toBe(2);
+  });
+
+  it("doesn't care where the board sits on the page", () => {
+    const moved = rowBlocks({ offsetX: 400, offsetY: 900 });
+    expect(dropTargetRow(moved, 500, 276, 0, ALL)).toBe(2);
+  });
+});
+
+describe("swapRows", () => {
+  const tiles = Array.from({ length: 16 }, (_, i) => `W${i}`);
+
+  it("trades the words column for column and leaves the other rows alone", () => {
+    const next = swapRows({ tiles, lockedRows: [true, true, true, true] }, 0, 3);
+    expect(next.tiles).toEqual(
+      [12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3].map((i) => `W${i}`),
+    );
+    expect(next.lockedRows).toEqual([true, true, true, true]);
+  });
+
+  it("sends the lock with its words when the other row is loose", () => {
+    expect(swapRows({ tiles, lockedRows: [true, false, false, true] }, 0, 1).lockedRows).toEqual([
+      false, true, false, true,
+    ]);
+  });
+
+  it("is its own undo, and doesn't touch what it was given", () => {
+    // Frozen, so an in-place write throws. It runs in a state updater, which
+    // StrictMode calls twice on the same board: a swap done in place would
+    // undo itself there, and here on the second call.
+    const before = Object.freeze({
+      tiles: Object.freeze([...tiles]),
+      lockedRows: Object.freeze([true, false, false, false]),
+    });
+    const once = swapRows(before, 0, 2);
+    expect(swapRows(once, 0, 2)).toEqual(before);
+  });
+});
+
+describe("a row's settle", () => {
+  it("seeds both rows from the row blocks, at the row scales", () => {
+    const { arriving, displaced } = settleTransforms(rowBlocks(), 0, 2, 3, 250, ROW_SCALES);
+    expect(arriving).toBe(`translate(3px, -26px) scale(${ROW_LIFT_SCALE})`);
+    // At its own size: the target never swelled, so it mustn't jump.
+    expect(displaced).toBe("translate(0px, 276px) scale(1)");
+  });
+
+  it("seeds a cancelled row where it was let go, so it glides home", () => {
+    expect(settleTransforms(rowBlocks(), 1, 1, 4, -50, ROW_SCALES).arriving).toBe(
+      `translate(4px, -50px) scale(${ROW_LIFT_SCALE})`,
+    );
+  });
+
+  it("keeps the row in hand smaller than its target, whose outline shows round it", () => {
+    expect(ROW_LIFT_SCALE).toBeLessThan(ROW_SCALES.target);
+  });
+
+  // Left off, the parameter's default seeds a row at the tiles' 1.04, and it
+  // jumps to a size it was never held at.
+  it("is seeded by App.jsx at the row scales too", () => {
+    expect(app.match(/const settleRow = [\s\S]*?settleTransforms\(([^)]*)\)/)?.[1]).toMatch(/, ROW_SCALES$/);
+  });
+});
+
 // The glide is a setTimeout of its own value in App.jsx and the total bounds
 // the one after it (SETTLE_MS - SETTLE_GLIDE_MS), but what both are timing is
 // .tile's transition — which lives in index.css, a file this module can't
@@ -269,12 +420,20 @@ describe("settleTransforms", () => {
 // settle as a whole has to outlast every transition on the tile so the lift
 // is never taken away mid-paint. Same shape as theme.test.js's check that
 // index.html and index.css agree with theme.js.
-describe("the settle's timings agree with .tile's transition in index.css", () => {
-  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+// A row's settle (.tile-row) runs on the same two numbers, so it is held to
+// the same checks.
+describe.each([
+  [
+    "tile",
+    "tile-crossing",
+    ['const isCrossing = isDisplaced && settle.phase !== "landed";', 'isCrossing && "tile-crossing",'],
+  ],
+  ["tile-row", "tile-row-crossing", ['rowDisplaced && rowSettle.phase !== "landed" && "tile-row-crossing",']],
+])("the settle's timings agree with .%s's transition in index.css", (name, crossing, applied) => {
   // The `.tile { … }` rule — `.tile-dragging` and the rest don't match, since
   // only whitespace may sit between the selector and the brace — then its
   // transition value, which wraps across lines, so take it to the semicolon.
-  const rule = css.match(/^\.tile[ \t]*\{([^}]*)\}/m)?.[1] ?? "";
+  const rule = css.match(new RegExp(`^\\.${name}[ \\t]*\\{([^}]*)\\}`, "m"))?.[1] ?? "";
   // The LAST transition declaration in the rule — a later one overrides an
   // earlier one, and the cascade is what the settle is actually timed against.
   const transition = [...rule.matchAll(/transition:\s*([^;]+);/g)].at(-1)?.[1] ?? "";
@@ -287,21 +446,21 @@ describe("the settle's timings agree with .tile's transition in index.css", () =
   );
 
   it("finds the declaration to compare", () => {
-    expect(rule, ".tile's rule is not in index.css").not.toBe("");
-    expect(transition, ".tile has no transition to time the settle against").not.toBe("");
-    expect(durations.length, "no durations parsed out of .tile's transition").toBeGreaterThan(0);
+    expect(rule, `.${name}'s rule is not in index.css`).not.toBe("");
+    expect(transition, `.${name} has no transition to time the settle against`).not.toBe("");
+    expect(durations.length, `no durations parsed out of .${name}'s transition`).toBeGreaterThan(0);
   });
 
-  it("glides for exactly .tile's transform duration", () => {
+  it("glides for exactly the transform's duration", () => {
     const transform = transition.match(/(?:^|,)\s*transform\s+([\d.]+)(m?s)\b/);
-    expect(transform, "no transform duration in .tile's transition").not.toBeNull();
+    expect(transform, `no transform duration in .${name}'s transition`).not.toBeNull();
     expect(ms(transform[1], transform[2])).toBe(SETTLE_GLIDE_MS);
   });
 
-  it("holds the lift at least as long as the longest transition on the tile", () => {
+  it("holds the lift at least as long as the longest transition on it", () => {
     // Math.max of nothing is -Infinity, which would pass this on a broken
     // parse — say so here rather than leave a green test beside a red guard.
-    expect(durations.length, "no durations parsed out of .tile's transition").toBeGreaterThan(0);
+    expect(durations.length, `no durations parsed out of .${name}'s transition`).toBeGreaterThan(0);
     expect(Math.max(...durations)).toBeLessThanOrEqual(SETTLE_MS);
   });
 
@@ -311,14 +470,72 @@ describe("the settle's timings agree with .tile's transition in index.css", () =
 
   // The class is the fix for #24, not the number: rename it in either file and
   // the press stops falling through with every duration above still agreeing.
-  // App.jsx spells it as a hand-copied string, so check both ends.
-  it("takes the crossing tile out of hit-testing", () => {
-    expect(css, ".tile-crossing no longer drops pointer-events").toMatch(
-      /\.tile-crossing\s*\{[^}]*pointer-events:\s*none/,
+  // App.jsx spells it as a hand-copied string, so check both ends, and there
+  // the condition with it: only what was displaced, and only until it lands.
+  it("takes what is crossing out of hit-testing", () => {
+    expect(css, `.${crossing} no longer drops pointer-events`).toMatch(
+      new RegExp(`\\.${crossing}\\s*\\{[^}]*pointer-events:\\s*none`),
     );
-    const app = readFileSync(new URL("./App.jsx", import.meta.url), "utf8");
-    expect(app, "App.jsx no longer applies the class index.css defines").toContain(
-      '"tile-crossing"',
+    for (const expression of applied) {
+      expect(app, `App.jsx no longer applies .${crossing} until the glide lands`).toContain(expression);
+    }
+  });
+});
+
+// What App.jsx and index.css have to agree on beyond those timings. All of it
+// is cascade: a class renamed at one end, or a rule moved past another, breaks
+// a drag on screen and nothing else.
+describe("index.css holds up its end of the drag", () => {
+  // The timings above are read off the two base rules, so those have to be the
+  // only ones that set any. Turning the transition off is always allowed.
+  it("times a tile and a row in one rule each", () => {
+    const timed = declared(ANY_TILE, "transition").filter(({ value }) => value !== "none");
+    expect(timed.map(({ selector }) => selector)).toEqual([".tile", ".tile-row"]);
+  });
+
+  it("styles every tile and row class App.jsx applies", () => {
+    // The three shapes a className takes there: a string, a list, a ternary.
+    const classNames = [...app.matchAll(/className=(?:"[^"]*"|\{\[[\s\S]*?\]\.filter|\{[^{}]*\})/g)]
+      .flatMap(([value]) => [...value.matchAll(/"([^"]*)"/g)].flatMap(([, names]) => names.split(" ")))
+      .filter((name) => /^(?:tile$|tile-|row-)/.test(name));
+    // One from each shape, so a scrape that stops matching can't pass empty.
+    expect(classNames).toEqual(expect.arrayContaining(["row-line", "tile", "tile-row", "row-target"]));
+    const unstyled = classNames.filter(
+      (name) => !cssRules.some(({ selector }) => new RegExp(`\\.${name}(?![-\\w])`).test(selector)),
     );
+    expect(unstyled).toEqual([]);
+  });
+
+  // The dropped row wears .tile-row-settling as well, and .tile-row-held on
+  // its seed frame, all at one specificity, so source order decides.
+  it("keeps the dropped row over everything it crosses", () => {
+    const lift = (name) => {
+      const found = declared(new RegExp(`^\\.${name}$`), "z-index");
+      expect(found, `.${name} should set one z-index`).toHaveLength(1);
+      return { at: found[0].at, z: Number(found[0].value) };
+    };
+    const arriving = lift("tile-row-arriving");
+    for (const name of ["tile-row-held", "tile-row-dragging", "tile-row-settling"]) {
+      expect(arriving.at, `.tile-row-arriving comes before .${name}`).toBeGreaterThan(lift(name).at);
+      expect(arriving.z, `.tile-row-arriving is not above .${name}`).toBeGreaterThan(lift(name).z);
+    }
+  });
+
+  // An animation that leaves the list and comes back starts over, so without
+  // it the slab would fade in again as the flash came off.
+  it("keeps the row's entrance in the lock flash's animation list", () => {
+    const [[entrance], [pop]] = ["tile-row", "tile-row-pop"].map((name) =>
+      declared(new RegExp(`^\\.${name}$`), "animation").map(({ value }) => value),
+    );
+    expect(entrance).toMatch(/^slabIn /);
+    expect(pop.startsWith(`${entrance}, `), `.tile-row-pop's animation is ${pop}`).toBe(true);
+  });
+
+  // A pan can't be taken back once it starts, so every tile declines it, a
+  // locked row's included: it is what the row is dragged by.
+  it("declines panning on every tile", () => {
+    expect(declared(ANY_TILE, "touch-action").map(({ selector, value }) => [selector, value])).toEqual([
+      [".tile", "none"],
+    ]);
   });
 });
