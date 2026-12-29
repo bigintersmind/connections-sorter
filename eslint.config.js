@@ -31,7 +31,7 @@ export default defineConfig([
   },
   // Vitest test files — add the test-runner globals (describe/it/expect/vi).
   {
-    files: ['**/*.test.js'],
+    files: ['**/*.test.{js,jsx}'],
     extends: [js.configs.recommended],
     languageOptions: {
       globals: { ...globals.browser, ...globals.node, ...globals.vitest },
