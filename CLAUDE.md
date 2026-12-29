@@ -126,6 +126,7 @@ Deploys happen through Cloudflare's GitHub integration on push to `main` — the
 - **A plain `import './x.css'`, or an `import()`.** Either builds a file with a hash in its name, and `vite.config.test.js` fails. Import a stylesheet in `src/styles.js`.
 - **A long cache lifetime on `assets/index.js`**, from a `_headers` file or a cache rule. Browsers would go on running the old script until it expired.
 - **Moving the script into the page.** It could never go missing, but Cloudflare sends the page without an `ETag`, so a returning player would download the whole of it on every visit: about 75 kB instead of 3.
+- **Changing what `index.html` and the script expect of each other**, such as the id of the root element. For that minute they can still come from different versions, so each has to work with the other's previous version.
 
 The fonts keep their hashes, because the page starts without them, in a fallback face.
 
