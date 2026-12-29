@@ -91,6 +91,32 @@ const blocks = { light: css.slice(0, darkAt), dark: css.slice(darkAt) };
 const token = (scheme, name) =>
   blocks[scheme].match(new RegExp(`^\\s*${name}:\\s*(#[0-9a-f]{6})\\b`, "m"))?.[1];
 
+// Every rule in the stylesheet, in source order, the ones inside @media
+// included. The forced-colours block is left out: the user's palette paints
+// there, and the checks below are about the page's own colours.
+const cssRules = [
+  ...css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^@media \(forced-colors: active\) \{\n[\s\S]*?^\}/m, "")
+    .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+].map(([, selector, body]) => ({ selector: selector.trim().replace(/\s+/g, " "), body }));
+
+// `token` takes the first value it finds, and the browser the last one set. A
+// second value further down, or one set on an element, would be what's painted
+// while every ratio below was still worked out from the first (#44).
+describe("the tokens read here are the ones the browser uses", () => {
+  it("index.css sets each one once per scheme, in the two token blocks and nowhere else", () => {
+    const setBy = {};
+    for (const { selector, body } of cssRules) {
+      for (const [name] of body.matchAll(/(?<![-\w])--[\w-]+(?=\s*:)/g)) (setBy[name] ??= []).push(selector);
+    }
+    const once = [":root", ':root,:root[data-theme="dark"]'];
+    expect(setBy["--row-tint"]?.join(), "where --row-tint is set").toBe(once[1]);
+    const others = Object.entries(setBy).filter(([, by]) => by.includes(":root") && !once.includes(by.join()));
+    expect(others, "tokens set twice in a scheme, or outside the token blocks").toEqual([]);
+  });
+});
+
 // The pre-paint script can't import this module, so it repeats the key and
 // the two colors by hand. These pin the copies to the originals.
 describe("index.html and index.css agree with theme.js", () => {
@@ -229,16 +255,13 @@ describe("the tokens hold the contrast their comments promise", () => {
 // renders. App.jsx renders JSX and isn't a Vitest module, so it's read as
 // text, as dragSwap.test.js reads it; the scrape is anchored on the literal's
 // own `const ROW_COLORS = [` and `];` lines, so a comment above it can't feed
-// it. A ratio computed here is only as good as its match to the CSS, so the
-// rules being modelled are pinned as well: the mix on the unlocked bar; the
-// name's colour, and that the name paints no fill of its own in either state;
-// the locked bar's fill, and the locked slab's under the row's words; the
-// locked name's and padlock's colour; the resting
-// padlock's colour, and that its cell paints no fill at rest and a
-// `transparent` one locked; that no hover rule reaches the name or repaints
-// the bar behind it; and the --row-color / --row-text bridge App.jsx sets on
-// each row. DESIGN.md's `row-*` copies, which the palette check further down
-// skips, are pinned to ROW_COLORS here too.
+// it. A ratio computed here is only as good as its match to the CSS, so what
+// it models is pinned as well: every fill and text colour index.css gives the
+// bar and its two halves, hovers included; the fill of the locked slab under
+// the row's words; that neither has an opacity or a filter; and the
+// --row-color / --row-text bridge App.jsx sets on each row. DESIGN.md's
+// `row-*` copies, which the palette check further down skips, are pinned to
+// ROW_COLORS here too.
 const app = read("./App.jsx");
 const rowColors = [
   ...(app.match(/^const ROW_COLORS = \[\n([\s\S]*?)^\];/m)?.[1] ?? "").matchAll(
@@ -308,69 +331,74 @@ describe("the row name reads on its lock line", () => {
     expect(ratio, `${name}'s text on its pastel is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
   });
 
-  // `rule` reads one rule's body by its exact selector, anchored at the start
-  // of a line so the reduced-motion block's indented `.row-name` and a mention
-  // in a comment can't stand in for it; a rule that's gone reads as "", which
-  // every assertion below fails on. `decl` takes a property only where it
-  // starts a declaration, so `border-color:` is never read as `color:`.
-  const rule = (sel) =>
-    css.match(new RegExp(`^${sel.replace(/[.[\]]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m"))?.[1] ?? "";
-  const decl = (body, prop) =>
-    body.match(new RegExp(`(?<![-\\w])${prop}:\\s*([^;]+);`))?.[1].replace(/\s+/g, " ").trim();
+  // The ratios above hold only while the browser paints what they model, and
+  // the cascade goes by the last word, not the first. A rule repeated further
+  // down the file, a second `background` or a `background-color` later in the
+  // same rule, or a longer selector that outranks the modelled one all change
+  // the paint and leave the modelled line there to be found (#44). So nothing
+  // here looks a rule up: `declared` lists every declaration of a property,
+  // longhands included, in every rule that names one of the element's classes,
+  // in source order, and the test holds each list whole. One more, one fewer
+  // or one moved fails, and the diff shows it with its selector. A rule that
+  // does belong is added to its list, once the ratios still hold with it.
+  //
+  // Grouped selectors and rules inside @media are read like any other. What
+  // this can't see is a rule that reaches an element without naming a class it
+  // wears (`button`, `[aria-pressed]`).
+  const declared = (classes, prop) =>
+    cssRules
+      .filter(({ selector }) => classes.test(selector))
+      .flatMap(({ selector, body }) =>
+        [...body.matchAll(new RegExp(`(?<![-\\w])${prop}(?:-[a-z-]+)?\\s*:[^;]+`, "g"))].map(
+          ([declaration]) => `${selector} { ${declaration.replace(/\s+/g, " ").trim()} }`,
+        ),
+      );
+  // The bar (it is a `.btn` too), its halves and the group round them; then
+  // the slab, which wears a `.tile-row-*` for each state it can be in.
+  const LOCK_LINE = /\.(?:btn(?![-\w])|row-)/;
+  const SLAB = /\.tile-row(?!\w)/;
 
   it("models the rules index.css and App.jsx actually set", () => {
-    // Whether a rule body declares a fill at all: `background`,
-    // `background-color` or `background-image` followed by a colon, so the
-    // word in a `transition` list doesn't count.
-    const paintsFill = (body) => /(?<![-\w])background(?:-color|-image)?\s*:/.test(body);
-
-    expect(decl(rule(".row-line"), "background"), ".row-line's background").toBe(
-      "color-mix(in srgb, var(--row-color) var(--row-tint), transparent)",
-    );
-    expect(decl(rule(".row-name"), "color"), ".row-name's color").toBe("var(--text-soft)");
-    expect(decl(rule('.row-line[aria-pressed="true"]'), "background"), "the locked bar's background").toBe(
-      "var(--row-color)",
-    );
+    // The name paints no fill of its own in any state, and the padlock's cell
+    // none at rest, so the bar's fill (the tint, then the full pastel) is what
+    // is behind both, as the ratios above assume. A fill on .row-name stacks a
+    // second tint on the bar's and drops dark yellow to about 2.9:1. No hover
+    // repaints the bar either, since no ratio here models a hovered one.
+    //
+    // The last line is load-bearing, not a no-op: the hover rule lights the
+    // cell --bg-2 at the same specificity, and this later rule is what beats
+    // it. Without it, a hovered locked padlock in dark is --row-text #1a1a1a
+    // on --bg-2 #1c1a15, about 1.00:1, which is invisible.
+    expect(declared(LOCK_LINE, "background"), "every background on the lock line (.btn, .row-*)").toEqual([
+      ".row-line { background: color-mix(in srgb, var(--row-color) var(--row-tint), transparent) }",
+      ".row-line:hover .row-lock { background: var(--bg-2) }",
+      '.row-line[aria-pressed="true"] { background: var(--row-color) }',
+      '.row-line[aria-pressed="true"] .row-lock { background: transparent }',
+    ]);
+    expect(declared(LOCK_LINE, "color"), "every color on the lock line (.btn, .row-*)").toEqual([
+      ".row-line { color: inherit }",
+      ".row-lock { color: var(--text-muted) }",
+      ".row-line:hover .row-lock { color: var(--text) }",
+      '.row-line[aria-pressed="true"] .row-lock { color: var(--row-text) }',
+      ".row-name { color: var(--text-soft) }",
+      '.row-line[aria-pressed="true"] .row-name { color: var(--row-text) }',
+    ]);
     // The slab under a locked row's four words, which take ROW_COLORS' text
     // inline whatever is behind them: lose the fill and they are near-black on
     // a dark page. For its seed frame a settling row wears the other row's
     // pastel, through the same property.
-    expect(decl(rule(".tile-row-locked"), "background"), "the locked slab's background").toBe("var(--row-color)");
+    expect(declared(SLAB, "background"), "every background on the locked slab (.tile-row*)").toEqual([
+      ".tile-row-locked { background: var(--row-color) }",
+    ]);
     expect(app, "App.jsx no longer re-points --row-color on a row's seed frame").toContain(
       '"--row-color": slabColor.bg',
     );
-    for (const sel of ['.row-line[aria-pressed="true"] .row-name', '.row-line[aria-pressed="true"] .row-lock']) {
-      expect(decl(rule(sel), "color"), `${sel}'s color`).toBe("var(--row-text)");
+    // Either of these takes the text's contrast down with every colour above
+    // still exactly as modelled.
+    for (const prop of ["opacity", "filter"]) {
+      expect(declared(LOCK_LINE, prop), `${prop} set on the lock line (.btn, .row-*)`).toEqual([]);
+      expect(declared(SLAB, prop), `${prop} set on the locked slab (.tile-row*)`).toEqual([]);
     }
-    // The name paints no fill of its own, unlocked or locked, so the bar's
-    // fill (the tint, then the full pastel) is what's behind it, as the ratios
-    // above assume. A fill restored on the base .row-name stacks a second tint
-    // on the bar's and drops dark yellow to about 2.9:1 while every ratio
-    // above still passes.
-    for (const sel of [".row-name", '.row-line[aria-pressed="true"] .row-name']) {
-      expect(paintsFill(rule(sel)), `${sel} paints a fill of its own over the bar's`).toBe(false);
-    }
-    // At rest the padlock's cell is fill-free too, and the icon is the
-    // --text-muted the 3:1 test above models.
-    expect(paintsFill(rule(".row-lock")), ".row-lock paints a fill of its own at rest").toBe(false);
-    expect(decl(rule(".row-lock"), "color"), ".row-lock's color").toBe("var(--text-muted)");
-    // Locked, the cell's `transparent` is load-bearing, not a no-op: the hover
-    // rule lights the cell --bg-2 at the same specificity, and this later rule
-    // is what beats it. Without it, a hovered locked padlock in dark is
-    // --row-text #1a1a1a on --bg-2 #1c1a15, about 1.00:1, which is invisible.
-    // Don't loosen this to toBeUndefined() and then delete the CSS line.
-    expect(decl(rule('.row-line[aria-pressed="true"] .row-lock'), "background"), "a locked padlock's own fill").toBe(
-      "transparent",
-    );
-    // `rule` reads only rules that start a line, so it can't see inside
-    // `@media (hover: hover)`; the hover blocks are read whole instead. A hover
-    // may light the padlock's cell, but it must not reach the name or refill
-    // the bar behind it, since no ratio here models a hovered bar.
-    const hover = [...css.matchAll(/^@media \(hover: hover\) \{\n([\s\S]*?)^\}/gm)].map(([, b]) => b).join("");
-    expect(hover, "no (hover: hover) block found").not.toBe("");
-    expect(hover, "a hover rule reaches .row-name").not.toMatch(/\.row-name/);
-    const barHover = hover.match(/^\s*\.row-line:hover\s*\{([^}]*)\}/m)?.[1] ?? "";
-    expect(paintsFill(barHover), ".row-line:hover repaints the bar behind the name").toBe(false);
     expect(app, "App.jsx no longer sets --row-color / --row-text from ROW_COLORS").toContain(
       '"--row-color": color.bg, "--row-text": color.text',
     );
