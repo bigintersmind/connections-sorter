@@ -45,7 +45,7 @@ import {
   serializeStore,
   setCustom,
   switcherEntries,
-  todayET,
+  todayLocal,
   updateActive,
 } from "./savedPuzzle.js";
 
@@ -227,11 +227,11 @@ function useTheme() {
 
 export default function ConnectionsOrganizer() {
   // The save and the launch decision are taken once, at mount — a re-render
-  // after ET midnight must not re-decide and yank a board mid-play. (A tab left
+  // after midnight must not re-decide and yank a board mid-play. (A tab left
   // open across midnight is handled by the visibilitychange effect below, which
   // only re-labels the switcher.)
   const [{ initialStore, launch }] = useState(() => {
-    const todayISO = todayET();
+    const todayISO = todayLocal();
     const saved = loadSaved(todayISO);
     return { initialStore: saved ?? emptyStore(), launch: decideLaunch(saved, todayISO) };
   });
@@ -241,11 +241,12 @@ export default function ConnectionsOrganizer() {
   // play action writes through the store (updateActive/resetActive), so
   // switching days can't strand half of a board's state behind.
   const [store, setStore] = useState(initialStore);
-  // The ET date the switcher labels itself against. Refreshed on refocus so a
-  // tab left open overnight re-labels ("Today" becomes "Yesterday") — see the
-  // visibilitychange effect. Activations never read this: they call todayET()
-  // themselves, so a stamp can't be written from a stale render.
-  const [today, setToday] = useState(todayET);
+  // The player's date, which the switcher labels itself against. Refreshed on
+  // refocus so a tab left open overnight re-labels ("Today" becomes
+  // "Yesterday") — see the visibilitychange effect. Activations never read
+  // this: they call todayLocal() themselves, so a stamp can't be written from
+  // a stale render.
+  const [today, setToday] = useState(todayLocal);
   const [screen, setScreen] = useState("board");
   // The launch fetch blanks the board area until it settles. On a new day the
   // store may still point at YESTERDAY's board (its key survived, only
@@ -414,7 +415,7 @@ export default function ConnectionsOrganizer() {
   }, [store]);
 
   // A tab left open overnight comes back with yesterday's board still mounted.
-  // Nothing is fetched and nothing moves: we just re-read the ET date so the
+  // Nothing is fetched and nothing moves: we just re-read the date so the
   // switcher re-labels itself (the board the player is on slides from "Today"
   // to "Yesterday", and a "Today" segment appears alongside it). Both
   // visibilitychange (tab switch, phone unlock) and window focus (clicking
@@ -424,7 +425,7 @@ export default function ConnectionsOrganizer() {
   // no-op in React, so this is free on every other refocus.
   useEffect(() => {
     const relabel = () => {
-      if (document.visibilityState === "visible") setToday(todayET());
+      if (document.visibilityState === "visible") setToday(todayLocal());
     };
     document.addEventListener("visibilitychange", relabel);
     window.addEventListener("focus", relabel);
@@ -507,15 +508,16 @@ export default function ConnectionsOrganizer() {
   // the Retry whose load this is, or tabbed there while some other load ran —
   // the focused button unmounts with it and focus drops to <body>. Hand it to
   // More first: it sits just before the notice, so the next Tab reaches the
-  // board as it would have from the notice (#32). Only when focus is in the
-  // notice: landed() calls this on every path a board arrives by, and
-  // unguarded it would pull focus off the day segment just pressed, or onto
-  // More at launch so the first Tab skipped Today (#10). The notice's Retry
-  // focuses itself on press, so a pointer press in Safari, which never focuses
-  // a button (on iOS, a VoiceOver double-tap included), still counts. Accepted:
-  // an iOS VoiceOver user who swipes away while the load runs is still moved
-  // to More when it lands, because a swipe moves the VoiceOver cursor, not DOM
-  // focus.
+  // board as it would have from the notice (#32). A Retry whose day has left
+  // the switcher clears the notice too, with no board landing, so loadDay calls
+  // this itself there. Only when focus is in the notice: landed() calls this on
+  // every path a board arrives by, and unguarded it would pull focus off the
+  // day segment just pressed, or onto More at launch so the first Tab skipped
+  // Today (#10). The notice's Retry focuses itself on press, so a pointer press
+  // in Safari, which never focuses a button (on iOS, a VoiceOver double-tap
+  // included), still counts. Accepted: an iOS VoiceOver user who swipes away
+  // while the load runs is still moved to More when it lands, because a swipe
+  // moves the VoiceOver cursor, not DOM focus.
   const moveFocusOffNotice = useCallback(() => {
     if (noticeRef.current?.contains(document.activeElement)) moreBtnRef.current?.focus();
   }, []);
@@ -537,28 +539,41 @@ export default function ConnectionsOrganizer() {
   // — the outgoing board keeps its play state, so switching back is lossless.
   // A day with no board is fetched in place: the current board stays on screen
   // (only the tapped segment shows it's working) until the words arrive.
-  // `key` always comes from switcherEntries, so it's either a date inside the
-  // loadable window or CUSTOM_KEY — and Custom only ever appears once its
-  // board exists, i.e. on the instant path.
+  // `requested` is CUSTOM_KEY — and Custom only ever appears once its board
+  // exists, i.e. on the instant path — or a date: today's at launch, or the one
+  // on a segment or a Retry, which was inside the loadable window when that was
+  // drawn but may not be any more.
   const loadDay = useCallback(
-    async (key) => {
-      // The one place a continuously-visible tab learns that ET midnight has
-      // passed: the player is touching the switcher, so re-labelling now can't
-      // interrupt anything. If the day they tapped has since aged out of the
-      // window, the Worker would refuse it (out_of_range) — re-label and let
-      // them pick again from the days that exist rather than show an error
-      // for a segment that shouldn't be there.
-      const now = todayET();
-      if (now !== today) {
-        setToday(now);
-        if (key !== CUSTOM_KEY && !windowDates(now).includes(key)) return;
+    async (requested) => {
+      // The one place a continuously-visible tab learns that midnight has
+      // passed: the player is touching the switcher or a Retry, so re-labelling
+      // now can't interrupt anything.
+      const now = todayLocal();
+      if (now !== today) setToday(now);
+
+      let key = requested;
+      if (key !== CUSTOM_KEY && !windowDates(now).includes(key)) {
+        // The day has left the window since. It has to be stopped here: the
+        // Worker's window covers every time zone's today, so for some hours it
+        // would still serve this one, onto a board the switcher can't show.
+        // With a board on screen the re-labelled switcher is the answer, and a
+        // failure notice for that day goes, its Retry having nothing left to
+        // retry (#38). With none, load today rather than leave nothing.
+        if (board) {
+          if (loadError?.key === key) {
+            moveFocusOffNotice();
+            setLoadError(null);
+          }
+          return;
+        }
+        key = now;
       }
       if (Object.hasOwn(store.boards, key)) {
         abortInFlight();
         // Re-checked inside the updater because a fetch that landed in the same
         // batch may have adopted the custom board into a dated one, taking this
         // key with it; activate() throws on a missing board.
-        setStore((s) => (Object.hasOwn(s.boards, key) ? activate(s, key, todayET()) : s));
+        setStore((s) => (Object.hasOwn(s.boards, key) ? activate(s, key, todayLocal()) : s));
         landed();
         return;
       }
@@ -569,14 +584,13 @@ export default function ConnectionsOrganizer() {
       setFetchingKey(key);
       const timeout = setTimeout(() => controller.abort("timeout"), FETCH_TIMEOUT_MS);
       try {
-        // Today goes without a ?date= param: a client clock a few minutes ahead
-        // of the server would otherwise ask for a date the Worker reads as the
-        // future and rejects. The response carries the server-resolved date
-        // either way, and that — never the client clock — is what the board is
-        // filed under.
-        const url =
-          key === todayET() ? "/api/puzzle" : `/api/puzzle?date=${encodeURIComponent(key)}`;
-        const res = await fetch(url, { signal: controller.signal });
+        // Always by date, today included. The Worker can't tell which day the
+        // player is on, and a bare /api/puzzle means Eastern's today. It goes
+        // stale, too: the browser keeps a response for an hour or more, so just
+        // after midnight it would bring back the day before's words.
+        const res = await fetch(`/api/puzzle?date=${encodeURIComponent(key)}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error("fetch_failed");
         const data = await res.json();
         // Shape AND element type: placeFetched rejects anything that isn't 16
@@ -600,7 +614,7 @@ export default function ConnectionsOrganizer() {
         if (controller.signal.aborted) return;
         // The Worker already returns clean, uppercased words; they're passed
         // through verbatim so accented tiles ("EL NIÑO") aren't mangled.
-        setStore((s) => placeFetched(s, { date, words }, todayET()));
+        setStore((s) => placeFetched(s, { date, words }, todayLocal()));
         landed();
       } catch (err) {
         // A load the app itself replaced must not flash a self-inflicted error.
@@ -618,7 +632,7 @@ export default function ConnectionsOrganizer() {
         // read from the same state and offer the same Retry.
         setLoadError({
           key,
-          message: `Couldn't load ${possessiveDay(key, todayET())} puzzle`,
+          message: `Couldn't load ${possessiveDay(key, todayLocal())} puzzle`,
         });
       } finally {
         clearTimeout(timeout);
@@ -631,17 +645,17 @@ export default function ConnectionsOrganizer() {
         }
       }
     },
-    [store.boards, today, abortInFlight, landed],
+    [store.boards, board, today, loadError, abortInFlight, moveFocusOffNotice, landed],
   );
 
   // Act on the launch decision exactly once. "resume" needs no network at all —
-  // the board is already in the store. todayET() is read here rather than the
-  // `today` state so the fetch and the stamp agree even if this mount straddles
-  // ET midnight.
+  // the board is already in the store. todayLocal() is read here rather than
+  // the `today` state so the fetch and the stamp agree even if this mount
+  // straddles midnight.
   useEffect(() => {
     if (launch === "resume" || autoLoadedRef.current) return;
     autoLoadedRef.current = true;
-    loadDay(todayET());
+    loadDay(todayLocal());
   }, [launch, loadDay]);
 
   // The one place two tiles trade positions, shared by tap-to-swap and
@@ -1123,10 +1137,10 @@ export default function ConnectionsOrganizer() {
             const parsed = parseTiles(manualText);
             if (parsed) {
               // Typed words replace the single custom board and become the
-              // board on screen. todayET() at call time: the stamp is what ages
-              // this board out of the window later.
+              // board on screen. todayLocal() at call time: the stamp is what
+              // ages this board out of the window later.
               abortInFlight();
-              setStore((s) => setCustom(s, parsed, todayET()));
+              setStore((s) => setCustom(s, parsed, todayLocal()));
               landed();
               setScreen("board");
             } else {
@@ -1233,7 +1247,7 @@ export default function ConnectionsOrganizer() {
                 checks fetchingKey itself. It focuses itself first: Safari
                 doesn't focus a pressed button, on a Mac or on iOS, and
                 without focus in the notice moveFocusOffNotice's guard would
-                skip the hand-off to More when the load lands. */}
+                skip the hand-off to More when the notice goes. */}
             <button
               className="ghost-btn ghost-btn-action"
               onClick={(e) => { e.currentTarget.focus(); if (fetchingKey === null) loadDay(loadError.key); }}

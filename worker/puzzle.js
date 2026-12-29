@@ -11,9 +11,15 @@
 // category titles and groupings so the puzzle's answer key never leaves the
 // server. The app stays a word loader, not a solver/answer site.
 
-import { earliestAllowedDate, isIsoDate, todayET } from "../shared/puzzleDates.js";
+import {
+  addDays,
+  earliestAllowedDate,
+  isIsoDate,
+  todayET,
+  todayRange,
+} from "../shared/puzzleDates.js";
 
-// The launch date, the window size, and the ET/DST date math live in
+// The launch date, the window size, and the date math live in
 // shared/puzzleDates.js so the client's day switcher and this gate can't
 // drift. Re-exported here because worker/index.js, vite.config.js and this
 // module's tests have always sourced them from "the puzzle module".
@@ -31,17 +37,32 @@ export class PuzzleError extends Error {
   }
 }
 
-// Resolve + validate a requested date against the allowed window. Returns
-// { date } on success or { error } describing the rejection. The server is the
-// source of truth here so a hand-crafted URL can't turn the proxy into an
-// archive scraper.
+// Resolve + validate a requested date. Returns { date } on success or { error }
+// describing the rejection. The server is the source of truth here so a
+// hand-crafted URL can't turn the proxy into an archive scraper.
+//
+// "Today" is the player's own calendar day (see todayLocal), which the server
+// can't see, so it accepts any date that is today somewhere on Earth, and that
+// day's window behind it. The gate is therefore a day or two wider than any one
+// player's switcher, and still tight at both ends: a puzzle is never served
+// before its day has begun somewhere, which is when NYT's own game first shows
+// it, and only the last few days are reachable at all.
 export function resolvePuzzleDate(requested, now = new Date()) {
-  const today = todayET(now);
-  if (requested == null || requested === "") return { date: today };
-  if (!isIsoDate(requested)) return { error: "bad_date" };
-  if (requested > today) return { error: "future" };
-  if (requested < earliestAllowedDate(today)) return { error: "out_of_range" };
-  return { date: requested };
+  if (requested == null || requested === "") return { date: todayET(now) };
+  // isIsoDate checks the format alone, so a day that doesn't exist has to be
+  // caught here: around the turn of a month "2026-12-32" sorts inside the window
+  // below. addDays carries such a day over into the next month, so it doesn't
+  // come back as it went in.
+  if (!isIsoDate(requested) || addDays(requested, 0) !== requested) return { error: "bad_date" };
+  const { earliest, latest } = todayRange(now);
+  const oldest = earliestAllowedDate(earliest);
+  if (requested >= oldest && requested <= latest) return { date: requested };
+  // The app only asks for days its own switcher shows, so this is a device with
+  // the wrong date, a URL typed by hand, or a mistake in the gate. The player
+  // sees the same message as for an outage; the log is what tells them apart.
+  const error = requested > latest ? "future" : "out_of_range";
+  console.warn(`[puzzle] refused ${requested} (${error}); serving ${oldest} to ${latest}`);
+  return { error };
 }
 
 // Fetch the day's puzzle and reduce it to 16 words in board-position order.

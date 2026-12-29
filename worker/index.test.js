@@ -35,11 +35,14 @@ vi.mock("./puzzle.js", async (importOriginal) => ({
 // ---- fixtures ------------------------------------------------------------
 
 // A fixed clock (only Date is faked), so "today" and the window can't move
-// under a test that runs across midnight ET. todayET(NOW) === TODAY.
-const NOW = new Date("2026-10-14T16:00:00Z");
+// under a test that runs across a midnight. It's 22:00 in New York, so
+// todayET(NOW) === TODAY, while by UTC's clock, and for everyone from UTC-2
+// eastwards, it is already TOMORROW. Nowhere is it NOT_YET.
+const NOW = new Date("2026-10-15T02:00:00Z");
 const TODAY = "2026-10-14";
 const YESTERDAY = addDays(TODAY, -1);
 const TOMORROW = addDays(TODAY, 1);
+const NOT_YET = addDays(TODAY, 2);
 const PAST_WINDOW = addDays(TODAY, -(RECENT_WINDOW_DAYS + 1));
 
 const PAYLOAD = {
@@ -85,6 +88,7 @@ beforeEach(() => {
   ctx = { pending: [], waitUntil: vi.fn((promise) => ctx.pending.push(promise)) };
   fetchPuzzleWords.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   devMiddleware = devPuzzleMiddleware();
 });
 
@@ -198,6 +202,18 @@ describe("GET /api/puzzle", () => {
     expect(fetchPuzzleWords).toHaveBeenCalledExactlyOnceWith(YESTERDAY);
   });
 
+  it("serves the day a player east of New York is already on", async () => {
+    // Sydney is on the 15th at this hour, and so is the official game there.
+    // The app used to answer 400 until midnight Eastern.
+    fetchPuzzleWords.mockResolvedValueOnce({ ...PAYLOAD, date: TOMORROW });
+
+    const response = await callWorker(`/api/puzzle?date=${TOMORROW}`);
+
+    expect(fetchPuzzleWords).toHaveBeenCalledExactlyOnceWith(TOMORROW);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ...PAYLOAD, date: TOMORROW });
+  });
+
   it.each(["POST", "PUT", "DELETE"])(
     "refuses %s with 405, before the cache or upstream",
     async (method) => {
@@ -214,7 +230,7 @@ describe("GET /api/puzzle", () => {
 
   it.each([
     ["bad_date", "not-a-date"],
-    ["future", TOMORROW],
+    ["future", NOT_YET],
     ["out_of_range", PAST_WINDOW],
   ])("rejects a date the gate calls %s with 400", async (code, date) => {
     const response = await callWorker(`/api/puzzle?date=${date}`);
@@ -317,12 +333,13 @@ describe("the dev middleware answers as the Worker does", () => {
   it.each([
     ["a non-GET", "/api/puzzle", { method: "POST" }, undefined],
     ["a malformed date", "/api/puzzle?date=not-a-date", {}, undefined],
-    ["a future date", `/api/puzzle?date=${TOMORROW}`, {}, undefined],
+    ["a future date", `/api/puzzle?date=${NOT_YET}`, {}, undefined],
     ["a date past the window", `/api/puzzle?date=${PAST_WINDOW}`, {}, undefined],
     ["a PuzzleError", "/api/puzzle", {}, () => Promise.reject(new PuzzleError("not_found", 404))],
     ["a 502 PuzzleError", "/api/puzzle", {}, () => Promise.reject(new PuzzleError("schema_mismatch", 502))],
     ["an unexpected throw", "/api/puzzle", {}, () => Promise.reject(new TypeError("boom"))],
     ["a successful fetch", `/api/puzzle?date=${YESTERDAY}`, {}, () => Promise.resolve(PAYLOAD)],
+    ["a day begun only further east", `/api/puzzle?date=${TOMORROW}`, {}, () => Promise.resolve(PAYLOAD)],
   ])("for %s", async (_, path, opts, fetchImpl) => {
     if (fetchImpl) fetchPuzzleWords.mockImplementation(fetchImpl);
 

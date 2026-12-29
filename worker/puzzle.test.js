@@ -11,7 +11,8 @@
 //   2. Output is always exactly 16 non-empty, uppercased words in board
 //      (position) order — or a clean PuzzleError, never a partial/garbage array.
 //   3. The server enforces the date window, so a crafted ?date= can't turn the
-//      proxy into an archive scraper.
+//      proxy into an archive scraper — and that window never refuses a day the
+//      switcher offers, whatever time zone the player is in.
 //   7. schema_mismatch stays a distinct, content-free alerting signal.
 //
 // Everything here runs as plain Node — these are pure functions plus an async
@@ -21,6 +22,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addDays as sharedAddDays,
   todayET as sharedTodayET,
+  todayLocal,
+  windowDates,
 } from "../shared/puzzleDates.js";
 import {
   PUZZLE_LAUNCH_DATE,
@@ -79,7 +82,7 @@ afterEach(() => {
 
 describe("window constants", () => {
   // Pinned because the boundary tests below assume these exact values. The
-  // numbers themselves (and the ET/DST date math) are owned and tested by
+  // numbers themselves (and the date math) are owned and tested by
   // shared/puzzleDates.js — what matters here is that the server gate reads
   // the SAME ones the client's day switcher does.
   it("are the documented launch date and window size", () => {
@@ -89,8 +92,7 @@ describe("window constants", () => {
 
   it("re-exports the shared date helpers rather than re-implementing them", () => {
     // worker/index.js, vite.config.js, and these tests import the helpers from
-    // here; identity proves there is still exactly one implementation, so the
-    // client and the server can never disagree about what "today" is.
+    // here; identity proves there is still exactly one implementation of each.
     expect(addDays).toBe(sharedAddDays);
     expect(todayET).toBe(sharedTodayET);
   });
@@ -100,13 +102,57 @@ describe("window constants", () => {
 
 describe("resolvePuzzleDate", () => {
   // A fixed "now" well after launch so the rolling 3-day window (today + 2
-  // prior days) is the active floor. todayET(NOW) === "2026-05-28".
+  // prior days) is the active floor. It's the 28th in New York and everywhere
+  // west of it; it has been the 29th since 10:00 UTC on Kiritimati (UTC+14).
   const NOW = new Date("2026-05-28T16:00:00Z");
 
-  it("defaults an empty request to today", () => {
-    expect(resolvePuzzleDate(null, NOW)).toEqual({ date: "2026-05-28" });
-    expect(resolvePuzzleDate("", NOW)).toEqual({ date: "2026-05-28" });
-    expect(resolvePuzzleDate(undefined, NOW)).toEqual({ date: "2026-05-28" });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("accepts every day the switcher offers, in every time zone, at every hour", () => {
+    // The contract between the two sides: the client works out its days from
+    // the player's own clock (todayLocal), and the server, which can't see
+    // that clock, must never refuse one. Every zone the runtime lists, plus
+    // UTC-12, which that list leaves out, on a winter and a summer day, so both
+    // hemispheres' DST is in there.
+    const zones = [...Intl.supportedValuesOf("timeZone"), "Etc/GMT+12"];
+    const hours = ["2026-01-15", "2026-07-15"].flatMap((day) =>
+      Array.from({ length: 24 }, (_, h) => new Date(`${day}T${String(h).padStart(2, "0")}:00:00Z`)),
+    );
+    // For each hour, the days on offer somewhere, each with a zone offering it.
+    const offered = hours.map(() => new Map());
+    for (const zone of zones) {
+      vi.stubEnv("TZ", zone);
+      hours.forEach((now, i) => {
+        for (const date of windowDates(todayLocal(now))) offered[i].set(date, zone);
+      });
+    }
+    // At 11:00 UTC it is three different days on Earth, so five are on offer:
+    // proof that the zones took effect, all the way out to UTC-12.
+    expect(offered[11].size).toBe(5);
+
+    // The Worker's clock runs in UTC. Read in the player's zone instead, a gate
+    // that wrongly went by its own local date would agree with every one.
+    vi.stubEnv("TZ", "UTC");
+    const refused = hours.flatMap((now, i) =>
+      [...offered[i]]
+        .filter(([date]) => resolvePuzzleDate(date, now).date !== date)
+        .map(([date, zone]) => ({ now, date, zone })),
+    );
+    expect(refused).toEqual([]);
+  });
+
+  it("defaults an empty request to today in New York", () => {
+    // Only a tab opened before the app followed the player's clock asks this
+    // way, and Eastern's day is the one it expects back. Read either side of
+    // midnight there (04:00 UTC in May), on the Worker's own UTC clock: for most
+    // of the day UTC's date is the same one, and would pass for it.
+    vi.stubEnv("TZ", "UTC");
+    const before = new Date("2026-05-29T03:59:59Z");
+    const after = new Date("2026-05-29T04:00:00Z");
+    for (const empty of [null, "", undefined]) {
+      expect(resolvePuzzleDate(empty, before)).toEqual({ date: "2026-05-28" });
+      expect(resolvePuzzleDate(empty, after)).toEqual({ date: "2026-05-29" });
+    }
   });
 
   it("accepts today and the in-window past", () => {
@@ -119,14 +165,33 @@ describe("resolvePuzzleDate", () => {
     expect(resolvePuzzleDate("2026-05-26", NOW)).toEqual({ date: "2026-05-26" });
   });
 
-  it("rejects the day just past the window (today - 3) as out_of_range", () => {
-    // The switcher can't reach this day, so neither can a hand-crafted URL.
+  it("rejects a day past everyone's window as out_of_range", () => {
+    // No one's switcher reaches these days, so neither can a hand-crafted URL.
     expect(resolvePuzzleDate("2026-05-25", NOW)).toEqual({ error: "out_of_range" });
     expect(resolvePuzzleDate("2026-05-21", NOW)).toEqual({ error: "out_of_range" });
   });
 
-  it("rejects a future date", () => {
-    expect(resolvePuzzleDate("2026-05-29", NOW)).toEqual({ error: "future" });
+  it("lets the oldest day go when the last zone moves on", () => {
+    // The 28th starts at UTC-12 at 12:00 UTC. Until then it's still the 27th
+    // somewhere, and the 25th is that player's third day.
+    expect(resolvePuzzleDate("2026-05-25", new Date("2026-05-28T11:59:59Z"))).toEqual({
+      date: "2026-05-25",
+    });
+    expect(resolvePuzzleDate("2026-05-25", new Date("2026-05-28T12:00:00Z"))).toEqual({
+      error: "out_of_range",
+    });
+  });
+
+  it("rejects a day until it has begun somewhere", () => {
+    // The 29th starts at UTC+14 at 10:00 UTC on the 28th, which is the first
+    // moment NYT's own game shows that puzzle to anyone. Never before it.
+    expect(resolvePuzzleDate("2026-05-29", new Date("2026-05-28T09:59:59Z"))).toEqual({
+      error: "future",
+    });
+    expect(resolvePuzzleDate("2026-05-29", new Date("2026-05-28T10:00:00Z"))).toEqual({
+      date: "2026-05-29",
+    });
+    expect(resolvePuzzleDate("2026-05-30", NOW)).toEqual({ error: "future" });
   });
 
   it("rejects a malformed date as bad_date", () => {
@@ -135,13 +200,35 @@ describe("resolvePuzzleDate", () => {
     expect(resolvePuzzleDate("05-28-2026", NOW)).toEqual({ error: "bad_date" });
   });
 
-  it("still rejects a format-valid but calendar-impossible date", () => {
-    // The regex is format-only, so "2026-13-40" passes it; the range checks
-    // then reject it (it string-compares greater than today → future). The
-    // point: such input is never accepted, even though it slips past the regex.
-    const result = resolvePuzzleDate("2026-13-40", NOW);
-    expect(result.date).toBeUndefined();
-    expect(result.error).toBeDefined();
+  it("rejects a day that doesn't exist, even where it sorts inside the window", () => {
+    // These pass the format check, and at these times each one lies between
+    // the window's two ends. Let through, it would be asked of NYT every time,
+    // since only an answer is ever cached.
+    for (const [date, now] of [
+      ["2026-02-30", "2026-03-01T12:00:00Z"],
+      ["2026-12-32", "2027-01-01T12:00:00Z"],
+      ["2026-13-40", "2027-01-01T12:00:00Z"],
+    ]) {
+      expect(resolvePuzzleDate(date, new Date(now))).toEqual({ error: "bad_date" });
+    }
+    // A leap day does exist.
+    expect(resolvePuzzleDate("2028-02-29", new Date("2028-03-01T12:00:00Z"))).toEqual({
+      date: "2028-02-29",
+    });
+  });
+
+  it("logs a day it refuses, and never text that isn't a day", () => {
+    // The player sees the same message as for an outage, so this is the only
+    // trace of a device with the wrong date, or of a mistake in the gate. Text
+    // that isn't a date stays out of it.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    resolvePuzzleDate("2026-05-30", NOW);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("2026-05-30"));
+
+    warn.mockClear();
+    resolvePuzzleDate("not-a-date", NOW);
+    resolvePuzzleDate("2026-05-28", NOW);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("clamps the floor to the launch date when the window reaches before it", () => {
