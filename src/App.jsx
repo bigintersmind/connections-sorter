@@ -508,15 +508,16 @@ export default function ConnectionsOrganizer() {
   // the Retry whose load this is, or tabbed there while some other load ran —
   // the focused button unmounts with it and focus drops to <body>. Hand it to
   // More first: it sits just before the notice, so the next Tab reaches the
-  // board as it would have from the notice (#32). Only when focus is in the
-  // notice: landed() calls this on every path a board arrives by, and
-  // unguarded it would pull focus off the day segment just pressed, or onto
-  // More at launch so the first Tab skipped Today (#10). The notice's Retry
-  // focuses itself on press, so a pointer press in Safari, which never focuses
-  // a button (on iOS, a VoiceOver double-tap included), still counts. Accepted:
-  // an iOS VoiceOver user who swipes away while the load runs is still moved
-  // to More when it lands, because a swipe moves the VoiceOver cursor, not DOM
-  // focus.
+  // board as it would have from the notice (#32). A Retry whose day has left
+  // the switcher clears the notice too, with no board landing, so loadDay calls
+  // this itself there. Only when focus is in the notice: landed() calls this on
+  // every path a board arrives by, and unguarded it would pull focus off the
+  // day segment just pressed, or onto More at launch so the first Tab skipped
+  // Today (#10). The notice's Retry focuses itself on press, so a pointer press
+  // in Safari, which never focuses a button (on iOS, a VoiceOver double-tap
+  // included), still counts. Accepted: an iOS VoiceOver user who swipes away
+  // while the load runs is still moved to More when it lands, because a swipe
+  // moves the VoiceOver cursor, not DOM focus.
   const moveFocusOffNotice = useCallback(() => {
     if (noticeRef.current?.contains(document.activeElement)) moreBtnRef.current?.focus();
   }, []);
@@ -538,15 +539,15 @@ export default function ConnectionsOrganizer() {
   // — the outgoing board keeps its play state, so switching back is lossless.
   // A day with no board is fetched in place: the current board stays on screen
   // (only the tapped segment shows it's working) until the words arrive.
-  // `requested` comes from switcherEntries: either CUSTOM_KEY — and Custom only
-  // ever appears once its board exists, i.e. on the instant path — or a date
-  // that was inside the loadable window when its segment, or its Retry, was
-  // drawn.
+  // `requested` is CUSTOM_KEY — and Custom only ever appears once its board
+  // exists, i.e. on the instant path — or a date: today's at launch, or the one
+  // on a segment or a Retry, which was inside the loadable window when that was
+  // drawn but may not be any more.
   const loadDay = useCallback(
     async (requested) => {
       // The one place a continuously-visible tab learns that midnight has
-      // passed: the player is touching the switcher, so re-labelling now can't
-      // interrupt anything.
+      // passed: the player is touching the switcher or a Retry, so re-labelling
+      // now can't interrupt anything.
       const now = todayLocal();
       if (now !== today) setToday(now);
 
@@ -585,8 +586,8 @@ export default function ConnectionsOrganizer() {
       try {
         // Always by date, today included. The Worker can't tell which day the
         // player is on, and a bare /api/puzzle means Eastern's today. It goes
-        // stale, too: the browser keeps a response for an hour, so just after
-        // midnight it would bring back the day before's words.
+        // stale, too: the browser keeps a response for an hour or more, so just
+        // after midnight it would bring back the day before's words.
         const res = await fetch(`/api/puzzle?date=${encodeURIComponent(key)}`, {
           signal: controller.signal,
         });
@@ -1246,7 +1247,7 @@ export default function ConnectionsOrganizer() {
                 checks fetchingKey itself. It focuses itself first: Safari
                 doesn't focus a pressed button, on a Mac or on iOS, and
                 without focus in the notice moveFocusOffNotice's guard would
-                skip the hand-off to More when the load lands. */}
+                skip the hand-off to More when the notice goes. */}
             <button
               className="ghost-btn ghost-btn-action"
               onClick={(e) => { e.currentTarget.focus(); if (fetchingKey === null) loadDay(loadError.key); }}

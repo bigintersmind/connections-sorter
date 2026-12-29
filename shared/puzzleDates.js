@@ -21,8 +21,8 @@ export const PUZZLE_LAUNCH_DATE = "2023-06-12";
 // puzzles" helper, not a browsable archive.
 export const RECENT_WINDOW_DAYS = 2;
 
-// Format-only check (a calendar-impossible "2026-13-40" passes); callers that
-// care about range compare the string against a real bound.
+// Format only: a day that doesn't exist ("2026-13-40") passes. Comparing it with
+// a real bound doesn't always catch one either (see resolvePuzzleDate).
 export const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isIsoDate(value) {
@@ -39,13 +39,11 @@ function dateAtOffset(now, minutes) {
 // for that day's file, so a new puzzle arrives at the player's own midnight,
 // and going by anything else (this app went by Eastern until December 2026)
 // puts "Today" on a different puzzle from the official game for part of every
-// day outside that zone: 16 hours in Sydney, 3 in Los Angeles.
+// day outside that zone: up to 16 hours in Sydney, 3 in Los Angeles.
 //
-// Client only. The Worker's clock runs in UTC and can't know the player's
-// zone; it accepts a range instead.
-//
-// The `now` parameters in this module are the only clock reads in the app:
-// injectable for tests, and the reason no other module reads the wall clock.
+// Client only: the Worker can't see the device's clock, so it accepts a range
+// instead (todayRange). `now` is a parameter, here and below, so tests can set
+// the clock. This is the only place the client reads it.
 export function todayLocal(now = new Date()) {
   // getTimezoneOffset counts minutes BEHIND UTC: 300 in New York in winter,
   // -660 in Sydney in summer.

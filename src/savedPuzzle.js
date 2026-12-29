@@ -19,11 +19,11 @@
 // NYT's game. `activeDate` is the day the active board was *activated* on
 // (switched to or created), never "last touched". The launch rule is "same day
 // → resume, new day → open Today"; under a last-touched stamp, a player who
-// poked at Friday's board on Saturday would be resumed onto Friday's board on
-// Sunday — exactly the stale-board landing this store exists to prevent.
+// finished Friday's board on Saturday morning, in a tab left open overnight,
+// would be resumed onto it for the rest of Saturday — exactly the stale-board
+// landing this store exists to prevent.
 
 import {
-  addDays,
   earliestAllowedDate,
   isIsoDate,
   todayLocal,
@@ -94,27 +94,25 @@ export function serializeStore(store) {
   return JSON.stringify(normalizeStore(store));
 }
 
-// Drop everything outside the loadable window: daily boards older than the
-// floor (they're no longer reachable from the switcher, so they'd be dead
-// weight the player can't see) and daily boards dated past tomorrow (saved
-// under a wrong clock). Tomorrow's own board is kept, though the switcher won't
-// offer it until its day comes: the local date goes back a day when the player
-// flies west, and dropping that board would throw away a puzzle they had
-// already started. Saves from before the app followed the player's clock hold
-// one too, written after midnight Eastern by anyone west of it. Custom boards
-// age out by the date they were entered. A dropped active board leaves nothing
-// on screen, so the launch rule falls back to opening Today.
+// Drop every board dated before the loadable window: a daily board by its
+// puzzle's date (the switcher can no longer reach it, so it would be dead weight
+// the player can't see), the custom board by the day it was typed. A dropped
+// active board leaves nothing on screen, so the launch rule falls back to
+// opening Today.
+//
+// Only the old side has a limit. The Worker never serves a day before it has
+// begun somewhere, so a daily board dated after today means the player's own
+// date has gone back since: they flew east over the date line (Sydney to Los
+// Angeles), or the device's clock was ahead then or is behind now. Dropping the
+// board would throw away a puzzle they had already started, so it's kept, out
+// of the switcher until its day comes round. (The custom board is in the
+// switcher whatever its date.) Saves from before the app followed the player's
+// clock hold one too, written after midnight Eastern by anyone west of it.
 export function pruneStore(store, todayISO) {
   const earliest = earliestAllowedDate(todayISO);
-  const latest = addDays(todayISO, 1);
   const boards = {};
   for (const [key, board] of Object.entries(store.boards)) {
-    if (key === CUSTOM_KEY) {
-      if (board.date < earliest) continue;
-    } else if (key < earliest || key > latest) {
-      continue;
-    }
-    boards[key] = board;
+    if (board.date >= earliest) boards[key] = board;
   }
   const active = store.active && Object.hasOwn(boards, store.active) ? store.active : null;
   return {
@@ -127,8 +125,8 @@ export function pruneStore(store, todayISO) {
 
 // What the app should do at page load:
 //   "resume"      — the board the player was last on, on this same day.
-//   "fetch-today" — everything else: no save, a board from a previous day, or
-//                   an active key whose board didn't survive pruning.
+//   "fetch-today" — everything else: no save, a board last opened on another
+//                   day, or an active key whose board didn't survive pruning.
 // One rule, no exemptions: a new day always opens Today, and the previous
 // day's board is still one tap away in the switcher rather than being
 // something the app has to reason about.
@@ -267,8 +265,8 @@ const WEEKDAY_SHORT = { weekday: "short" };
 const DATE_TEXT = { weekday: "short", month: "short", day: "numeric" };
 
 // Format an ISO date via Intl in UTC — never `new Date(iso)` read through the
-// local zone, which shifts the calendar day for anyone west of UTC and would
-// mislabel the switcher's segments for a whole evening.
+// local zone: that is midnight UTC, still the day before for anyone west of it,
+// so every segment would carry the wrong day.
 function formatISO(dateISO, options) {
   const [y, m, d] = dateISO.split("-").map(Number);
   return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(

@@ -11,7 +11,13 @@
 // category titles and groupings so the puzzle's answer key never leaves the
 // server. The app stays a word loader, not a solver/answer site.
 
-import { earliestAllowedDate, isIsoDate, todayET, todayRange } from "../shared/puzzleDates.js";
+import {
+  addDays,
+  earliestAllowedDate,
+  isIsoDate,
+  todayET,
+  todayRange,
+} from "../shared/puzzleDates.js";
 
 // The launch date, the window size, and the date math live in
 // shared/puzzleDates.js so the client's day switcher and this gate can't
@@ -43,11 +49,20 @@ export class PuzzleError extends Error {
 // it, and only the last few days are reachable at all.
 export function resolvePuzzleDate(requested, now = new Date()) {
   if (requested == null || requested === "") return { date: todayET(now) };
-  if (!isIsoDate(requested)) return { error: "bad_date" };
+  // isIsoDate checks the format alone, so a day that doesn't exist has to be
+  // caught here: around the turn of a month "2026-12-32" sorts inside the window
+  // below. addDays carries such a day over into the next month, so it doesn't
+  // come back as it went in.
+  if (!isIsoDate(requested) || addDays(requested, 0) !== requested) return { error: "bad_date" };
   const { earliest, latest } = todayRange(now);
-  if (requested > latest) return { error: "future" };
-  if (requested < earliestAllowedDate(earliest)) return { error: "out_of_range" };
-  return { date: requested };
+  const oldest = earliestAllowedDate(earliest);
+  if (requested >= oldest && requested <= latest) return { date: requested };
+  // The app only asks for days its own switcher shows, so this is a device with
+  // the wrong date, a URL typed by hand, or a mistake in the gate. The player
+  // sees the same message as for an outage; the log is what tells them apart.
+  const error = requested > latest ? "future" : "out_of_range";
+  console.warn(`[puzzle] refused ${requested} (${error}); serving ${oldest} to ${latest}`);
+  return { error };
 }
 
 // Fetch the day's puzzle and reduce it to 16 words in board-position order.

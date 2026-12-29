@@ -43,14 +43,14 @@ import {
 } from "./savedPuzzle.js";
 
 // A Sunday, so the three switcher days span a weekend: Sun 16th, Sat 15th,
-// Fri 14th. TOO_OLD and TOO_NEW are the first days pruning drops on each side;
-// TOMORROW isn't in the switcher yet, but its board is kept.
+// Fri 14th. TOO_OLD is the first day pruning drops. TOMORROW and FAR_AHEAD
+// aren't in the switcher yet, but their boards are kept.
 const TODAY = "2026-08-16";
 const YESTERDAY = "2026-08-15";
 const DAY_BEFORE = "2026-08-14";
 const TOO_OLD = "2026-08-13";
 const TOMORROW = "2026-08-17";
-const TOO_NEW = "2026-08-18";
+const FAR_AHEAD = "2026-08-19";
 
 // 16 distinct words, the way every real save has them: normalized uppercase.
 const TILES = Array.from({ length: 16 }, (_, i) => `WORD${i}`);
@@ -464,9 +464,30 @@ describe("pruneStore", () => {
     expect(switcherEntries(store, TOMORROW)[0]).toMatchObject({ key: TOMORROW, lockedCount: 2 });
   });
 
-  it("drops a daily board dated past tomorrow (a clock that was wrong)", () => {
-    const store = pruneStore(storeOf({ [TOO_NEW]: daily(TOO_NEW) }, TOO_NEW, TODAY), TODAY);
-    expect(store.boards).toEqual({});
+  it("still has tomorrow's boards once today's is on screen and the app is reopened", () => {
+    // The rest of that day: today's board loads and becomes the active one, so
+    // the next launch prunes with tomorrow's no longer on screen. Words typed
+    // in Sydney carry tomorrow's date too.
+    const reopen = (store) => parseStore(serializeStore(store), TODAY);
+    const progress = played({ date: TOMORROW });
+    const typed = custom(TOMORROW);
+    const landed = reopen(
+      storeOf({ [TOMORROW]: progress, [CUSTOM_KEY]: typed }, TOMORROW, TOMORROW),
+    );
+    const later = reopen(placeFetched(landed, { date: TODAY, words: OTHER_TILES }, TODAY));
+    expect(later.active).toBe(TODAY);
+    expect(later.boards[TOMORROW]).toEqual(progress);
+    expect(later.boards[CUSTOM_KEY]).toEqual(typed);
+  });
+
+  it("keeps a board from days ahead, when the device's clock is behind", () => {
+    // A board can't be made for a day that hasn't begun, so it's the clock that
+    // is wrong. Once it's put right the player is back where they were.
+    const progress = played({ date: FAR_AHEAD });
+    const store = pruneStore(storeOf({ [FAR_AHEAD]: progress }, FAR_AHEAD, FAR_AHEAD), TODAY);
+    expect(store.boards[FAR_AHEAD]).toEqual(progress);
+    expect(decideLaunch(store, TODAY)).toBe("fetch-today");
+    expect(decideLaunch(store, FAR_AHEAD)).toBe("resume");
   });
 
   it("ages the custom board out by the date it was typed", () => {
@@ -516,13 +537,12 @@ describe("decideLaunch", () => {
   });
 
   it("opens Today on a new day, whatever the board was", () => {
-    expect(decideLaunch(storeOf({ [YESTERDAY]: daily(YESTERDAY) }, YESTERDAY, YESTERDAY), TODAY)).toBe(
-      "fetch-today",
-    );
-    // Yesterday's session ended on yesterday's *today* board — still a new day.
-    expect(decideLaunch(storeOf({ [YESTERDAY]: daily(YESTERDAY) }, YESTERDAY, YESTERDAY), TODAY)).toBe(
-      "fetch-today",
-    );
+    // Yesterday's session ended on yesterday's own board, on an older one, or on
+    // typed words: a new day in every case.
+    const leftOn = (key, b) => decideLaunch(storeOf({ [key]: b }, key, YESTERDAY), TODAY);
+    expect(leftOn(YESTERDAY, daily(YESTERDAY))).toBe("fetch-today");
+    expect(leftOn(DAY_BEFORE, daily(DAY_BEFORE))).toBe("fetch-today");
+    expect(leftOn(CUSTOM_KEY, custom(YESTERDAY))).toBe("fetch-today");
   });
 
   it("opens Today when the stamp is missing or the active board isn't there", () => {
@@ -775,8 +795,9 @@ describe("updateActive", () => {
   });
 
   it("does not touch activeDate — playing a board is not activating it", () => {
-    // Otherwise a board touched today would resume tomorrow, which is the
-    // stale landing this whole store is designed to avoid.
+    // Otherwise finishing yesterday's board this morning, in a tab left open,
+    // would resume it for the rest of today: the stale landing this whole store
+    // is designed to avoid.
     const store = storeOf({ [YESTERDAY]: daily(YESTERDAY) }, YESTERDAY, YESTERDAY);
     const next = updateActive(store, { lockedRows: [true, false, false, false] });
     expect(next.activeDate).toBe(YESTERDAY);

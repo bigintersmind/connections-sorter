@@ -35,9 +35,10 @@ vi.mock("./puzzle.js", async (importOriginal) => ({
 // ---- fixtures ------------------------------------------------------------
 
 // A fixed clock (only Date is faked), so "today" and the window can't move
-// under a test that runs across a midnight. todayET(NOW) === TODAY. From UTC+8
-// eastwards it is already TOMORROW; nowhere is it NOT_YET.
-const NOW = new Date("2026-10-14T16:00:00Z");
+// under a test that runs across a midnight. It's 22:00 in New York, so
+// todayET(NOW) === TODAY, while by UTC's clock, and for everyone from UTC-2
+// eastwards, it is already TOMORROW. Nowhere is it NOT_YET.
+const NOW = new Date("2026-10-15T02:00:00Z");
 const TODAY = "2026-10-14";
 const YESTERDAY = addDays(TODAY, -1);
 const TOMORROW = addDays(TODAY, 1);
@@ -87,6 +88,7 @@ beforeEach(() => {
   ctx = { pending: [], waitUntil: vi.fn((promise) => ctx.pending.push(promise)) };
   fetchPuzzleWords.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   devMiddleware = devPuzzleMiddleware();
 });
 

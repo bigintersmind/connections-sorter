@@ -10,8 +10,9 @@
 //   2. Date arithmetic is UTC-based and therefore DST-proof: adding a day
 //      across spring-forward must land on the next calendar day, not the same
 //      one 23 hours later.
-//   3. The window is exactly today + 2 prior days, floored at launch day —
-//      the same number the switcher renders and the Worker enforces.
+//   3. The window is exactly today + 2 prior days, floored at launch day. The
+//      switcher shows those, and the Worker allows the same number behind the
+//      earliest today on Earth.
 //
 // Pure module, plain Node — no jsdom, mirroring worker/puzzle.test.js.
 
@@ -68,8 +69,9 @@ describe("isIsoDate", () => {
   });
 
   it("is format-only — a calendar-impossible date still matches", () => {
-    // Documented, not a bug: range checks (against today / the window floor)
-    // are what reject "2026-13-40", and they do it by string comparison.
+    // Documented, not a bug. The Worker's gate is where such a day would matter,
+    // and resolvePuzzleDate refuses it there. A damaged save can hold one, but
+    // the switcher never offers it.
     expect(isIsoDate("2026-13-40")).toBe(true);
     expect(ISO_DATE.test("2026-13-40")).toBe(true);
   });
@@ -121,6 +123,7 @@ describe("todayRange", () => {
     const at = (time) => todayRange(new Date(`2026-12-29T${time}Z`));
     expect(at("09:59:59")).toEqual({ earliest: "2026-12-28", latest: "2026-12-29" });
     expect(at("10:00:00")).toEqual({ earliest: "2026-12-28", latest: "2026-12-30" });
+    expect(at("11:59:59")).toEqual({ earliest: "2026-12-28", latest: "2026-12-30" });
     expect(at("12:00:00")).toEqual({ earliest: "2026-12-29", latest: "2026-12-30" });
   });
 });
