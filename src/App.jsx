@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fitTileFonts } from "./fitTileFont.js";
+import { KeepFocus } from "./KeepFocus.jsx";
 import {
   ArrowUpIcon,
   CloseIcon,
@@ -422,7 +423,8 @@ export default function ConnectionsOrganizer() {
   // back into an already-visible window) count as "coming back"; a tab that
   // stays visible and focused across midnight is left alone until the player
   // touches the switcher (see loadDay). setToday with an unchanged value is a
-  // no-op in React, so this is free on every other refocus.
+  // no-op in React, so this is free on every other refocus. If the day that
+  // drops out of the switcher had focus, KeepFocus passes it on (#48).
   useEffect(() => {
     const relabel = () => {
       if (document.visibilityState === "visible") setToday(todayLocal());
@@ -1162,6 +1164,8 @@ export default function ConnectionsOrganizer() {
 
   return (
     <div style={styles.container}>
+      <KeepFocus entries={entries} activeKey={activeKey} fallbackRef={moreBtnRef} />
+
       {/* The board and everything that acts on it. The footer and the
           two sheets sit outside the landmark. */}
       <main>
@@ -1193,6 +1197,7 @@ export default function ConnectionsOrganizer() {
                 <button
                   key={entry.key}
                   className="seg"
+                  data-place={entry.key}
                   aria-pressed={isActive}
                   aria-label={entry.lockedCount > 0 ? `${spoken}, ${locks}` : spoken}
                   onClick={() => loadDay(entry.key)}
@@ -1271,7 +1276,9 @@ export default function ConnectionsOrganizer() {
 
         {board ? (
           // Keyed by the active board so switching days replays the staggered
-          // entrance instead of swapping words in place.
+          // entrance instead of swapping words in place. That replaces every
+          // control in the grid, so each has a data-place for KeepFocus to
+          // find its successor by (#39).
           <div key={activeKey} ref={gridRef} style={styles.grid}>
             {[0, 1, 2, 3].map(rowIdx => {
               const locked = lockedRows[rowIdx];
@@ -1325,6 +1332,7 @@ export default function ConnectionsOrganizer() {
                 >
                   <button
                     className="btn row-line"
+                    data-place={`line-${rowIdx}`}
                     aria-pressed={locked}
                     // While a row is held by tap, this line belongs to a row
                     // to swap with like the tiles under it: thumbs land here
@@ -1527,6 +1535,7 @@ export default function ConnectionsOrganizer() {
                               targetRing && "tile-target",
                             ].filter(Boolean).join(" ")}
                             ref={el => (tileRefs.current[idx] = el)}
+                            data-place={`tile-${idx}`}
                             // Still just the tap state: a drag is a gesture in
                             // flight, not a toggle, and it clears itself on
                             // release, so it must not claim to be pressed.
