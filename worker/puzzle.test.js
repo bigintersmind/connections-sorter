@@ -7,7 +7,8 @@
 // crash, no lint error):
 //
 //   1. The answer key never reaches the client — output is only { date, words },
-//      never categories/titles/positions.
+//      never categories/titles/positions, nor words in an order that gives the
+//      groups away.
 //   2. Output is always exactly 16 non-empty, uppercased words in board
 //      (position) order — or a clean PuzzleError, never a partial/garbage array.
 //   3. The server enforces the date window, so a crafted ?date= can't turn the
@@ -63,6 +64,10 @@ function payloadFromCards(cards, extra = {}) {
   }
   return { categories, ...extra };
 }
+
+// A board position for the i-th card in NYT's group-by-group order: 0-15, each
+// used once, with every group's words spread over the board.
+const scatter = (i) => (i * 5) % 16;
 
 // Catch a rejection and return it, so we can assert on the thrown value's
 // properties rather than just its message.
@@ -255,6 +260,34 @@ describe("fetchPuzzleWords — transform", () => {
     expect(result.words).toEqual(board);
   });
 
+  it("gives the same board whatever order the groups arrive in", async () => {
+    const cards = Array.from({ length: 16 }, (_, i) => ({
+      content: `WORD${scatter(i)}`,
+      position: scatter(i),
+    }));
+    const { categories } = payloadFromCards(cards);
+    const board = Array.from({ length: 16 }, (_, i) => `WORD${i}`);
+    for (const order of [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]]) {
+      const result = await fetchPuzzleWords("2026-05-28", {
+        fetchImpl: respondWith({ body: { categories: order.map((i) => categories[i]) } }),
+      });
+      expect(result.words).toEqual(board);
+    }
+  });
+
+  it("doesn't mind where the positions start counting", async () => {
+    // Only their order is used. Numbered from 1 they would still give the right
+    // board, and refusing them would take the app down for nothing.
+    const cards = Array.from({ length: 16 }, (_, i) => ({
+      content: `WORD${scatter(i)}`,
+      position: scatter(i) + 1,
+    }));
+    const result = await fetchPuzzleWords("2026-05-28", {
+      fetchImpl: respondWith({ body: payloadFromCards(cards) }),
+    });
+    expect(result.words).toEqual(Array.from({ length: 16 }, (_, i) => `WORD${i}`));
+  });
+
   it("uppercases and trims, preserving accented characters", async () => {
     // The client passes these through verbatim (no client-side normalizer), so this
     // transform is the only thing cleaning them — accents must survive.
@@ -382,6 +415,33 @@ describe("fetchPuzzleWords — schema mismatch", () => {
       position: i,
     }));
     await expectSchemaMismatch(payloadFromCards(cards));
+  });
+
+  // Contract #1 again: NYT lists the cards group by group, and `position` is all
+  // that says otherwise. Sorted without it they stay in that order, which is the
+  // answer, served as a normal 200. One bad card is enough to refuse the lot.
+  // The last column is what the log should count: without it the line would
+  // describe an ordinary puzzle, 4 categories and 16 cards.
+  const onOneCard = (position) => (i) => ({ position: i === 3 ? position : scatter(i) });
+  it.each([
+    ["missing", () => ({}), 0],
+    ["missing from one card", onOneCard(undefined), 15],
+    ["renamed", (i) => ({ slot: scatter(i) }), 0],
+    ["repeated", onOneCard(scatter(2)), 15],
+    ["counted within each group", (i) => ({ position: i % 4 }), 4],
+    ["null", onOneCard(null), 15],
+    ["a numeric string", onOneCard("15"), 15],
+    ["not a whole number", onOneCard(1.5), 15],
+  ])("rejects a position that is %s, and logs why without the words", async (_, fields, count) => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cards = Array.from({ length: 16 }, (_, i) => ({ content: `SECRET_WORD_${i}`, ...fields(i) }));
+    await expectSchemaMismatch(payloadFromCards(cards));
+
+    expect(errSpy).toHaveBeenCalledOnce();
+    const logged = errSpy.mock.calls[0].join(" ");
+    expect(logged).toMatch(/schema mismatch/i);
+    expect(logged).toContain(`"positions":${count}`);
+    expect(logged).not.toMatch(/SECRET/); // the words, and the group titles
   });
 
   it("logs a content-free fingerprint on schema mismatch (never the words)", async () => {
