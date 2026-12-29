@@ -30,10 +30,13 @@ import {
   activate,
   decideLaunch,
   emptyStore,
+  loadFailure,
+  loadStatus,
   parseStore,
   placeFetched,
   pruneStore,
   resetActive,
+  retryKey,
   sameWordSet,
   serializeStore,
   setCustom,
@@ -912,6 +915,115 @@ describe("switcherEntries", () => {
     for (const entry of switcherEntries(store, TODAY).filter((e) => e.started)) {
       expect(() => activate(store, entry.key, TODAY)).not.toThrow();
     }
+  });
+});
+
+// ---- what the app says about a load --------------------------------------
+
+describe("loadStatus, loadFailure and retryKey", () => {
+  // A load as the app describes one: a board on screen, nothing going on.
+  const load = (over = {}) => ({
+    hasBoard: true,
+    fetchingKey: null,
+    loadError: null,
+    loadedKey: null,
+    ...over,
+  });
+  const failed = (key, over = {}) =>
+    load({ loadError: { key, wasToday: false }, ...over });
+  const failedToday = (over = {}) => load({ loadError: { key: TODAY, wasToday: true }, ...over });
+  const DAY_AFTER_NEXT = "2026-08-18";
+
+  it("names the day the way the switcher does, with the weekday spelled out", () => {
+    const says = (key) => [
+      loadStatus(load({ fetchingKey: key }), TODAY),
+      loadStatus(failed(key), TODAY),
+      loadStatus(load({ loadedKey: key }), TODAY),
+    ];
+    expect(says(TODAY)).toEqual([
+      "Loading today's puzzle…",
+      "Couldn't load today's puzzle.",
+      "Loaded today's puzzle.",
+    ]);
+    expect(says(YESTERDAY)).toEqual([
+      "Loading yesterday's puzzle…",
+      "Couldn't load yesterday's puzzle.",
+      "Loaded yesterday's puzzle.",
+    ]);
+    expect(says(DAY_BEFORE)).toEqual([
+      "Loading Friday's puzzle…",
+      "Couldn't load Friday's puzzle.",
+      "Loaded Friday's puzzle.",
+    ]);
+  });
+
+  it("says nothing when a board is on screen and no load has been asked for", () => {
+    expect(loadStatus(load(), TODAY)).toBe("");
+  });
+
+  it("says a load is running from the first render, before the launch fetch has a key", () => {
+    // Any change here would be read out on every cold open.
+    const first = loadStatus(load({ hasBoard: false }), TODAY);
+    expect(first).toBe("Loading today's puzzle…");
+    expect(loadStatus(load({ hasBoard: false, fetchingKey: TODAY }), TODAY)).toBe(first);
+  });
+
+  it("puts a running load ahead of the last failure, so failing twice is two changes", () => {
+    const retrying = failed(YESTERDAY, { fetchingKey: YESTERDAY });
+    expect(loadStatus(retrying, TODAY)).toBe("Loading yesterday's puzzle…");
+    // The notice stays up meanwhile, and goes on saying what failed.
+    expect(loadFailure(retrying, TODAY)).toBe("Couldn't load yesterday's puzzle");
+  });
+
+  it("with a board on screen, renames the day that failed as the date moves on", () => {
+    expect(loadFailure(failedToday(), TODAY)).toBe("Couldn't load today's puzzle");
+    expect(loadFailure(failedToday(), TOMORROW)).toBe("Couldn't load yesterday's puzzle");
+    expect(loadFailure(failedToday(), DAY_AFTER_NEXT)).toBe("Couldn't load Sunday's puzzle");
+    // Out of the switcher: still the day that failed, and all Retry does now is
+    // clear the notice.
+    expect(loadFailure(failedToday(), FAR_AHEAD)).toBe("Couldn't load Sunday's puzzle");
+    expect(retryKey(failedToday(), FAR_AHEAD)).toBe(TODAY);
+  });
+
+  it("with no board, a failed load of today's puzzle is always for the current today", () => {
+    const noBoard = failedToday({ hasBoard: false });
+    // YESTERDAY: the player's date can go back, on a flight east over the date line.
+    for (const today of [YESTERDAY, TODAY, TOMORROW, FAR_AHEAD]) {
+      expect(loadStatus(noBoard, today)).toBe("Couldn't load today's puzzle.");
+      expect(retryKey(noBoard, today)).toBe(today);
+    }
+  });
+
+  it("with no board, a failed load of another day follows it until it leaves the switcher", () => {
+    const noBoard = failed(YESTERDAY, { hasBoard: false });
+    expect(loadStatus(noBoard, TODAY)).toBe("Couldn't load yesterday's puzzle.");
+    expect(retryKey(noBoard, TODAY)).toBe(YESTERDAY);
+    expect(loadStatus(noBoard, TOMORROW)).toBe("Couldn't load Saturday's puzzle.");
+    expect(retryKey(noBoard, TOMORROW)).toBe(YESTERDAY);
+    // Gone: Retry opens today, so that's the day to name.
+    expect(loadStatus(noBoard, DAY_AFTER_NEXT)).toBe("Couldn't load today's puzzle.");
+    expect(retryKey(noBoard, DAY_AFTER_NEXT)).toBe(DAY_AFTER_NEXT);
+  });
+
+  it("never names one day and retries another", () => {
+    // Retry's own loading line says which day it went for.
+    for (const hasBoard of [true, false]) {
+      for (const key of [TODAY, YESTERDAY, DAY_BEFORE]) {
+        for (const today of [YESTERDAY, TODAY, TOMORROW, DAY_AFTER_NEXT, FAR_AHEAD]) {
+          const before = load({ hasBoard, loadError: { key, wasToday: key === TODAY } });
+          const retrying = { ...before, fetchingKey: retryKey(before, today) };
+          const [, named] = loadStatus(before, today).match(/^Couldn't load (.+) puzzle\.$/);
+          expect(loadStatus(retrying, today)).toBe(`Loading ${named} puzzle…`);
+        }
+      }
+    }
+  });
+
+  it("reads the weekday off the calendar, not the local clock", () => {
+    // The Saturday before US DST begins (see switcherEntries above).
+    expect(loadStatus(load({ loadedKey: "2026-03-07" }), "2026-03-09")).toBe(
+      "Loaded Saturday's puzzle.",
+    );
   });
 });
 
