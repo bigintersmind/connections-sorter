@@ -1113,9 +1113,10 @@ export default function ConnectionsOrganizer() {
   // empty state's line arrive already populated. It has to outlive every switch
   // between the empty state, the board and the manual screen, because a load
   // that settles can cause one (#42) or happen behind one. Both screens put it
-  // second under the same root <div>, so React keeps it; their <main>s are
-  // keyed so that nothing else is carried over from one to the other.
-  const statusLine = <p className="sr-only" role="status">{status}</p>;
+  // straight under the same root <div>, and its key is how React knows it for
+  // the same line whatever else stands there. Their <main>s have different
+  // keys, so that nothing else is carried over from one to the other.
+  const statusLine = <p key="status" className="sr-only" role="status">{status}</p>;
 
   if (screen === "manual") {
     return (
