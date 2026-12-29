@@ -112,7 +112,7 @@ The store under `connections-puzzle` is v2 — one board per day rather than a s
 - **Dev**: `vite.config.js`'s `devPuzzleApi` middleware serves the same `/api/puzzle` route during `npm run dev` using the *same* `worker/puzzle.js` functions, so the flow works locally without `wrangler dev`. Its 405/400/error mapping is a second, hand-written copy of the Worker's; `worker/index.test.js` pins the two to the same responses, so change them together.
 - `worker/puzzle.js` owns the fetch/transform + date-resolution logic (`fetchPuzzleWords`, `resolvePuzzleDate`, `PuzzleError`), reading the window and date math from `shared/puzzleDates.js`; both are under Vitest.
 
-Keep the answer groupings out of the response: the app is a word *loader*, not a solver.
+Keep the answer groupings out of the response: the app is a word *loader*, not a solver. The order of the words can give them away too. NYT lists its cards group by group, and only each card's `position` says where it sits on the board, so `extractWords` refuses a payload (`schema_mismatch`) unless the 16 positions are 16 distinct integers. Don't give a missing one a default (`?? 0`): the cards would tie, the sort would leave them as they came, and the app would show the answer.
 
 ## Deployment
 
