@@ -49,20 +49,22 @@
       }
     </script>
     <style>
-      /* Paint the page background immediately (before the JS-imported
-         stylesheet loads) so there's no white flash, in either theme. The
-         script above has already stamped data-theme on <html>. These two
-         backgrounds are --bg, the fallback's three text colors are --text,
-         --text-soft and --text-muted, and its heading and muted line are the
-         --fs-xl and --fs-md type steps, all hand-copied from src/index.css
-         because nothing here can read it; src/theme.test.js pins them to the
-         tokens. */
+      /* Paint the page background immediately, so there's no white flash, in
+         either theme, and style the text below. The stylesheet comes inside
+         the app's script (src/styles.js), so until that runs, or without
+         JavaScript, these are the only styles there are. The script above has
+         already stamped data-theme on <html>. These two backgrounds are --bg,
+         the fallback's three text colors are --text, --text-soft and
+         --text-muted, and its heading and muted line are the --fs-xl and
+         --fs-md type steps, all hand-copied from src/index.css because nothing
+         here can read it; src/theme.test.js pins them to the tokens. */
       body { margin: 0; background: #f1efe5; }
       :root[data-theme="dark"] body { background: #131210; }
       .seo-fallback {
+        box-sizing: border-box;
         max-width: 640px;
         margin: 0 auto;
-        padding: 64px 24px;
+        padding: 64px max(24px, env(safe-area-inset-right)) 64px max(24px, env(safe-area-inset-left));
         font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
         color: #1b1813;
         line-height: 1.5;

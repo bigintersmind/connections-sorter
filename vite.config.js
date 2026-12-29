@@ -81,4 +81,18 @@ function preloadTileFont() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), devPuzzleApi(), preloadTileFont()],
+  build: {
+    rolldownOptions: {
+      output: {
+        // No hash in the script's name, so that every version of the site has
+        // it at the same address. For about a minute after a deploy the page
+        // can come from one version and its script from another, and a server
+        // that doesn't have the file answers with index.html, so the app never
+        // starts (#56). The hash bought nothing: Cloudflare has the browser
+        // check each file for changes on every visit, whatever it's called.
+        // Never give this file a long cache lifetime.
+        entryFileNames: 'assets/[name].js',
+      },
+    },
+  },
 })
