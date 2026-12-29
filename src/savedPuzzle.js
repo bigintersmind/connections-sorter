@@ -247,6 +247,27 @@ export function switcherEntries(store, todayISO) {
   return entries;
 }
 
+// Which segment takes focus when the one that had it leaves the switcher
+// (KeepFocus.jsx, #48). `gone` is the key that left, `before` and `after` the
+// entries on either side of the change, and `active` the active board's key
+// now. Null when `gone` wasn't a segment, or when there are none left.
+//
+// A day leaves when the date changes, and whichever day now stands in its
+// place takes over: Tab and Shift+Tab then reach what they would have before.
+// When the date moves by one, either way, that is also the nearest day still
+// on offer.
+//
+// Custom leaves only when a fetched day turns out to hold its words
+// (placeFetched). Nothing stands in its place then, but its board is still on
+// screen as that day's, so that day takes over.
+export function segmentAfter(gone, before, after, active) {
+  const place = before.findIndex((entry) => entry.key === gone);
+  if (place === -1) return null;
+  const keys = after.map((entry) => entry.key);
+  if (gone === CUSTOM_KEY && keys.includes(active)) return active;
+  return keys[Math.min(place, keys.length - 1)] ?? null;
+}
+
 // What the app says about loading a day. All three take the same description of
 // where things stand:
 //   hasBoard    — whether a board is on screen;

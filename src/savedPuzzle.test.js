@@ -38,6 +38,7 @@ import {
   resetActive,
   retryKey,
   sameWordSet,
+  segmentAfter,
   serializeStore,
   setCustom,
   switcherEntries,
@@ -915,6 +916,70 @@ describe("switcherEntries", () => {
     for (const entry of switcherEntries(store, TODAY).filter((e) => e.started)) {
       expect(() => activate(store, entry.key, TODAY)).not.toThrow();
     }
+  });
+});
+
+// ---- segmentAfter --------------------------------------------------------
+
+describe("segmentAfter", () => {
+  // The switcher before and after the date changes, with nothing else changing.
+  const datesMove = (gone, from, to, store = emptyStore()) =>
+    segmentAfter(gone, switcherEntries(store, from), switcherEntries(store, to), store.active);
+
+  it("keeps the place in the row when midnight takes the oldest day", () => {
+    expect(datesMove(DAY_BEFORE, TODAY, TOMORROW)).toBe(YESTERDAY);
+  });
+
+  it("keeps the place in the row when the date goes back and takes the newest day", () => {
+    // Sydney to Los Angeles: the first segment is still the first.
+    expect(datesMove(TODAY, TODAY, YESTERDAY)).toBe(YESTERDAY);
+  });
+
+  it("keeps every place when a tab comes back after days away and all three days have gone", () => {
+    const week = ["2026-08-23", "2026-08-22", "2026-08-21"];
+    expect([TODAY, YESTERDAY, DAY_BEFORE].map((d) => datesMove(d, TODAY, week[0]))).toEqual(week);
+  });
+
+  it("goes to the day in that place even with a Custom segment after it", () => {
+    const store = storeOf({ [CUSTOM_KEY]: custom() }, CUSTOM_KEY, TODAY);
+    expect(datesMove(DAY_BEFORE, TODAY, TOMORROW, store)).toBe(YESTERDAY);
+  });
+
+  it("follows a typed board to the day whose words it turned out to hold", () => {
+    // Not the last day, which is only what now stands nearest to Custom's place.
+    const before = storeOf({ [CUSTOM_KEY]: custom() }, CUSTOM_KEY, TODAY);
+    for (const date of [TODAY, YESTERDAY, DAY_BEFORE]) {
+      const after = placeFetched(before, { date, words: TILES }, TODAY);
+      expect(
+        segmentAfter(
+          CUSTOM_KEY,
+          switcherEntries(before, TODAY),
+          switcherEntries(after, TODAY),
+          after.active,
+        ),
+      ).toBe(date);
+    }
+  });
+
+  it("takes the last day when the one that took the typed board isn't in the switcher", () => {
+    // Midnight passed while that day was loading, so it landed out of the window.
+    const before = storeOf({ [CUSTOM_KEY]: custom() }, CUSTOM_KEY, TODAY);
+    const after = placeFetched(before, { date: DAY_BEFORE, words: TILES }, TOMORROW);
+    expect(
+      segmentAfter(
+        CUSTOM_KEY,
+        switcherEntries(before, TOMORROW),
+        switcherEntries(after, TOMORROW),
+        after.active,
+      ),
+    ).toBe(YESTERDAY);
+  });
+
+  it("is null for something that was never a segment, and when no segment is left", () => {
+    const entries = switcherEntries(emptyStore(), TODAY);
+    expect(segmentAfter("tile-5", entries, entries, null)).toBe(null);
+    expect(segmentAfter(undefined, entries, entries, null)).toBe(null);
+    expect(segmentAfter(TODAY, entries, [], null)).toBe(null);
   });
 });
 

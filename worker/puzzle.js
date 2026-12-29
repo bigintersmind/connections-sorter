@@ -110,20 +110,27 @@ export async function fetchPuzzleWords(date, { fetchImpl = fetch } = {}) {
   };
 }
 
-// Describe an unexpected payload's shape (top-level keys + category/card
-// counts) without leaking the puzzle content itself.
+// Describe an unexpected payload's shape (top-level keys, and how many
+// categories, cards and usable positions) without leaking the puzzle content
+// itself.
 function fingerprint(data) {
   if (!data || typeof data !== "object") return `type=${typeof data}`;
   const cats = Array.isArray(data.categories) ? data.categories : null;
-  const cards = cats
-    ? cats.reduce((n, c) => n + (Array.isArray(c?.cards) ? c.cards.length : 0), 0)
-    : null;
+  const cards = cats && allCards(cats);
   return JSON.stringify({
     keys: Object.keys(data),
     categories: cats ? cats.length : typeof data.categories,
-    cards,
+    cards: cards && cards.length,
+    positions: cards && countPositions(cards),
   });
 }
+
+const allCards = (categories) =>
+  categories.flatMap((c) => (Array.isArray(c?.cards) ? c.cards : []));
+
+// How many different whole-number positions the cards hold between them.
+const countPositions = (cards) =>
+  new Set(cards.map((c) => c?.position).filter((p) => Number.isInteger(p))).size;
 
 // Pull the 16 words out, ordered by board position, with all grouping/category
 // data discarded. Returns null if the shape isn't what we expect (e.g. NYT
@@ -131,12 +138,17 @@ function fingerprint(data) {
 function extractWords(data) {
   const categories = Array.isArray(data?.categories) ? data.categories : null;
   if (!categories) return null;
-  const cards = categories.flatMap((c) => (Array.isArray(c?.cards) ? c.cards : []));
+  const cards = allCards(categories);
   if (cards.length !== 16) return null;
+  // The cards arrive group by group, and cards whose positions tie, or can't be
+  // compared, stay in that order when sorted. That order is the answer, so a
+  // missing position must never be given a default. Only the order is used, so
+  // it doesn't matter which 16 integers they are.
+  if (countPositions(cards) !== 16) return null;
   const ordered = cards
     .slice()
-    .sort((a, b) => (a?.position ?? 0) - (b?.position ?? 0))
-    .map((c) => String(c?.content ?? "").toUpperCase().trim());
+    .sort((a, b) => a.position - b.position)
+    .map((c) => String(c.content ?? "").toUpperCase().trim());
   if (ordered.some((w) => w.length === 0)) return null;
   return ordered;
 }
