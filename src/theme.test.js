@@ -91,6 +91,32 @@ const blocks = { light: css.slice(0, darkAt), dark: css.slice(darkAt) };
 const token = (scheme, name) =>
   blocks[scheme].match(new RegExp(`^\\s*${name}:\\s*(#[0-9a-f]{6})\\b`, "m"))?.[1];
 
+// Every rule in the stylesheet, in source order, the ones inside @media
+// included. The forced-colours block is left out: the user's palette paints
+// there, and the checks below are about the page's own colours.
+const cssRules = [
+  ...css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^@media \(forced-colors: active\) \{\n[\s\S]*?^\}/m, "")
+    .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+].map(([, selector, body]) => ({ selector: selector.trim().replace(/\s+/g, " "), body }));
+
+// `token` takes the first value it finds, and the browser the last one set. A
+// second value further down, or one set on an element, would be what's painted
+// while every ratio below was still worked out from the first (#44).
+describe("the tokens read here are the ones the browser uses", () => {
+  it("index.css sets each one once per scheme, in the two token blocks and nowhere else", () => {
+    const setBy = {};
+    for (const { selector, body } of cssRules) {
+      for (const [name] of body.matchAll(/(?<![-\w])--[\w-]+(?=\s*:)/g)) (setBy[name] ??= []).push(selector);
+    }
+    const once = [":root", ':root,:root[data-theme="dark"]'];
+    expect(setBy["--row-tint"]?.join(), "where --row-tint is set").toBe(once[1]);
+    const others = Object.entries(setBy).filter(([, by]) => by.includes(":root") && !once.includes(by.join()));
+    expect(others, "tokens set twice in a scheme, or outside the token blocks").toEqual([]);
+  });
+});
+
 // The pre-paint script can't import this module, so it repeats the key and
 // the two colors by hand. These pin the copies to the originals.
 describe("index.html and index.css agree with theme.js", () => {
@@ -316,16 +342,9 @@ describe("the row name reads on its lock line", () => {
   // or one moved fails, and the diff shows it with its selector. A rule that
   // does belong is added to its list, once the ratios still hold with it.
   //
-  // Grouped selectors and rules inside @media are read like any other. The
-  // forced-colours block is left out: the user's palette paints there, not the
-  // colours these ratios are about. What this can't see is a rule that reaches
-  // an element without naming a class it wears (`button`, `[aria-pressed]`).
-  const cssRules = [
-    ...css
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^@media \(forced-colors: active\) \{\n[\s\S]*?^\}/m, "")
-      .matchAll(/([^{}]+)\{([^{}]*)\}/g),
-  ].map(([, selector, body]) => ({ selector: selector.trim().replace(/\s+/g, " "), body }));
+  // Grouped selectors and rules inside @media are read like any other. What
+  // this can't see is a rule that reaches an element without naming a class it
+  // wears (`button`, `[aria-pressed]`).
   const declared = (classes, prop) =>
     cssRules
       .filter(({ selector }) => classes.test(selector))
