@@ -10,10 +10,11 @@
 // the single slot for words the player typed in themselves. On top of the
 // schema this module owns every decision that depends on it: the launch rule,
 // day switching, the adopt-on-match merge, window pruning, and the switcher's
-// segment labels. Pure and framework-free so it can be unit-tested without a
-// DOM, like worker/puzzle.js; the app component stays a thin wiring layer.
-// Date arithmetic and the window size come from shared/puzzleDates.js, the
-// same module the Worker's date gate uses.
+// segment labels, along with what the app says about a load, which names days
+// the way those labels do. Pure and framework-free so it can be unit-tested
+// without a DOM, like worker/puzzle.js; the app component stays a thin wiring
+// layer. Date arithmetic and the window size come from shared/puzzleDates.js,
+// the same module the Worker's date gate uses.
 //
 // Every "today" here is the player's own calendar day (todayLocal), as it is in
 // NYT's game. `activeDate` is the day the active board was *activated* on
@@ -267,6 +268,46 @@ export function segmentAfter(gone, before, after, active) {
   return keys[Math.min(place, keys.length - 1)] ?? null;
 }
 
+// What the app says about loading a day. All three take the same description of
+// where things stand:
+//   hasBoard    — whether a board is on screen;
+//   fetchingKey — the day being fetched, or null;
+//   loadError   — { key, wasToday } for the last load that failed, or null.
+//                 `wasToday` is whether it was today's puzzle when asked for;
+//   loadedKey   — the day the player's last load brought in, or null.
+// They're worded from the date at the time of asking, not of the load, so a
+// message left up over midnight goes on agreeing with the switcher (#47).
+
+// The day Retry opens after a failure, and so the one the failure names. With a
+// board on screen it's the day that failed. With none, the player is still
+// waiting for a puzzle to play: if they had asked for today's they want today's,
+// whatever day it is by now, and a day that has left the switcher gives way to
+// today as well, since loadDay won't fetch it (#38).
+export function retryKey({ hasBoard, loadError: { key, wasToday } }, todayISO) {
+  if (hasBoard) return key;
+  return wasToday || !windowDates(todayISO).includes(key) ? todayISO : key;
+}
+
+// The failure on its own, for the notice, which stays up while a Retry runs. No
+// full stop: it's a label beside two buttons.
+export function loadFailure(load, todayISO) {
+  return `Couldn't load ${possessiveDay(retryKey(load, todayISO), todayISO)} puzzle`;
+}
+
+// The line a screen reader hears, and the one the empty state shows. A running
+// load comes first, so the same failure twice, or two days loaded one after the
+// other, still changes the text in between.
+export function loadStatus(load, todayISO) {
+  const { hasBoard, fetchingKey, loadError, loadedKey } = load;
+  // No board and nothing failed: this is the launch, whose fetch starts just
+  // after the first render. It has to read the same before and after, because a
+  // change is spoken and opening the app shouldn't be.
+  const loadingKey = fetchingKey ?? (hasBoard || loadError ? null : todayISO);
+  if (loadingKey) return `Loading ${possessiveDay(loadingKey, todayISO)} puzzle…`;
+  if (loadError) return `${loadFailure(load, todayISO)}.`;
+  return loadedKey ? `Loaded ${possessiveDay(loadedKey, todayISO)} puzzle.` : "";
+}
+
 // Order-insensitive comparison of two tile lists — the heart of adopt-on-match,
 // where tile order means nothing (sorting tiles is what the app is for). Words
 // are canonicalized first: Unicode-composed (so "EL NIÑO" saved as a
@@ -283,6 +324,7 @@ export function sameWordSet(a, b) {
 // ---- internals -----------------------------------------------------------
 
 const WEEKDAY_SHORT = { weekday: "short" };
+const WEEKDAY_LONG = { weekday: "long" };
 const DATE_TEXT = { weekday: "short", month: "short", day: "numeric" };
 
 // Format an ISO date via Intl in UTC — never `new Date(iso)` read through the
@@ -293,6 +335,21 @@ function formatISO(dateISO, options) {
   return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(
     new Date(Date.UTC(y, m - 1, d)),
   );
+}
+
+// "today's" / "yesterday's" / "Thursday's", for a sentence about a load. Only
+// ever called with a date: the custom board is never fetched.
+function possessiveDay(key, todayISO) {
+  // Which day this is comes from the same function that labels the segments —
+  // asked with no store, since only the label matters — so a message and the
+  // segment it refers to can't disagree.
+  const label = switcherEntries(null, todayISO).find((e) => e.key === key)?.label;
+  if (label === "Today") return "today's";
+  if (label === "Yesterday") return "yesterday's";
+  // The remaining segment is labelled "Thu" because four of them have to fit a
+  // 320px phone; in a sentence it gets spelled out. So does a day that has left
+  // the switcher.
+  return `${formatISO(key, WEEKDAY_LONG)}'s`;
 }
 
 // `Object.hasOwn`, not a truthiness check: `store.boards["constructor"]` is

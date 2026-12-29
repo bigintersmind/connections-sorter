@@ -40,9 +40,12 @@ import {
   activate,
   decideLaunch,
   emptyStore,
+  loadFailure,
+  loadStatus,
   parseStore,
   placeFetched,
   resetActive,
+  retryKey,
   serializeStore,
   setCustom,
   switcherEntries,
@@ -133,26 +136,6 @@ function loadSaved(todayISO) {
   } catch {
     return null;
   }
-}
-
-// Possessive day name for the loading and failure lines: "today's" /
-// "yesterday's" / "Thursday's". Only ever called with a date key — the custom
-// board is never fetched, so it never appears in one of these messages.
-function possessiveDay(key, todayISO) {
-  // Which day this is comes from the same function that labels the segments —
-  // asked with no store, since only the label matters — so a message and the
-  // segment it refers to can't disagree.
-  const label = switcherEntries(null, todayISO).find((e) => e.key === key)?.label;
-  if (label === "Today") return "today's";
-  if (label === "Yesterday") return "yesterday's";
-  // The remaining segment is labelled "Thu" because four of them have to fit a
-  // 320px phone; in a sentence it gets spelled out.
-  const [y, m, d] = key.split("-").map(Number);
-  const weekday = new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(y, m - 1, d)));
-  return `${weekday}'s`;
 }
 
 // The swap note that follows `prev` (see swapNote), built so a repeat is still
@@ -258,9 +241,25 @@ export default function ConnectionsOrganizer() {
   // Key of the day currently being fetched (drives the segment spinner), or
   // null.
   const [fetchingKey, setFetchingKey] = useState(null);
-  // { key, message } for the last failed load. Rendered as a one-line notice
-  // when a board is on screen, or inside the empty state when there is none.
+  // { key, wasToday } for the last failed load: the day, and whether it was
+  // today's puzzle when it was asked for. Rendered as a one-line notice when a
+  // board is on screen, or inside the empty state when there is none. Not the
+  // sentence itself, which is worded at render: a message fixed when the load
+  // failed would name the wrong day after midnight (#47).
   const [loadError, setLoadError] = useState(null);
+  // The day the player's last load brought in, so the status line can say it
+  // worked (#43), or null. Null too for the launch fetch and for a switch that
+  // needed no fetch, and again as soon as another load begins.
+  const [loadedKey, setLoadedKey] = useState(null);
+  // The date moving on clears it as well. The line is worded from `today`, so
+  // it would turn from "Loaded today's puzzle." to "Loaded yesterday's puzzle."
+  // and be read out again, hours late. Cleared during render, not in an effect,
+  // so the reworded line never reaches the page.
+  const [loadedOn, setLoadedOn] = useState(today);
+  if (loadedOn !== today) {
+    setLoadedOn(today);
+    setLoadedKey(null);
+  }
   const [selected, setSelected] = useState(null);
   // The locked row picked up by tap, or null: the row counterpart of
   // `selected`, and never set at the same time as it.
@@ -359,6 +358,8 @@ export default function ConnectionsOrganizer() {
   const tiles = board?.tiles ?? NO_TILES;
   const lockedRows = board?.lockedRows ?? NO_LOCKS;
   const entries = switcherEntries(store, today);
+  const load = { hasBoard: Boolean(board), fetchingKey, loadError, loadedKey };
+  const status = loadStatus(load, today);
 
   // Shrink-to-fit every tile's font once the board is on screen and whenever
   // the words change. `screen` is a dep so tiles get fit on the way back from
@@ -528,10 +529,12 @@ export default function ConnectionsOrganizer() {
   // path: the launch blank is over, a stale failure message is gone (with
   // focus handed off its notice first), and nothing from the board we just
   // left carries over — no tile picked up, no swap still being reported.
-  const landed = useCallback(() => {
+  // `loaded` is the day to report as loaded, if this landing is worth a word.
+  const landed = useCallback((loaded = null) => {
     moveFocusOffNotice();
     setLaunching(false);
     setLoadError(null);
+    setLoadedKey(loaded);
     setSelected(null);
     setHeldRow(null);
     setSwapNote(null);
@@ -544,9 +547,10 @@ export default function ConnectionsOrganizer() {
   // `requested` is CUSTOM_KEY — and Custom only ever appears once its board
   // exists, i.e. on the instant path — or a date: today's at launch, or the one
   // on a segment or a Retry, which was inside the loadable window when that was
-  // drawn but may not be any more.
+  // drawn but may not be any more. `atLaunch` marks the one load the player
+  // didn't ask for, which lands without a word.
   const loadDay = useCallback(
-    async (requested) => {
+    async (requested, atLaunch = false) => {
       // The one place a continuously-visible tab learns that midnight has
       // passed: the player is touching the switcher or a Retry, so re-labelling
       // now can't interrupt anything.
@@ -584,6 +588,7 @@ export default function ConnectionsOrganizer() {
       const controller = new AbortController();
       fetchAbortRef.current = controller;
       setFetchingKey(key);
+      setLoadedKey(null);
       const timeout = setTimeout(() => controller.abort("timeout"), FETCH_TIMEOUT_MS);
       try {
         // Always by date, today included. The Worker can't tell which day the
@@ -617,7 +622,7 @@ export default function ConnectionsOrganizer() {
         // The Worker already returns clean, uppercased words; they're passed
         // through verbatim so accented tiles ("EL NIÑO") aren't mangled.
         setStore((s) => placeFetched(s, { date, words }, todayLocal()));
-        landed();
+        landed(atLaunch ? null : date);
       } catch (err) {
         // A load the app itself replaced must not flash a self-inflicted error.
         if (controller.signal.reason === SUPERSEDED) return;
@@ -631,11 +636,8 @@ export default function ConnectionsOrganizer() {
         );
         // Where this renders depends on whether a board is on screen: a
         // one-line notice under the header, or the empty state's message. Both
-        // read from the same state and offer the same Retry.
-        setLoadError({
-          key,
-          message: `Couldn't load ${possessiveDay(key, todayLocal())} puzzle`,
-        });
+        // read from the same state, and retryKey says which day Retry opens.
+        setLoadError({ key, wasToday: key === now });
       } finally {
         clearTimeout(timeout);
         // Only the live request clears the shared fetching state. A superseded
@@ -657,7 +659,7 @@ export default function ConnectionsOrganizer() {
   useEffect(() => {
     if (launch === "resume" || autoLoadedRef.current) return;
     autoLoadedRef.current = true;
-    loadDay(todayLocal());
+    loadDay(todayLocal(), true);
   }, [launch, loadDay]);
 
   // The one place two tiles trade positions, shared by tap-to-swap and
@@ -1106,61 +1108,74 @@ export default function ConnectionsOrganizer() {
     if (event.target === event.currentTarget) event.currentTarget.close();
   }, []);
 
+  // The whole spoken account of a load, from one element that is mounted for
+  // the life of the app: a live region has to be in the DOM before its text
+  // arrives, or the arrival isn't announced. The visible cues it stands in for
+  // are all silent. The segment spinner is aria-hidden, and the notice and the
+  // empty state's line arrive already populated. It has to outlive every switch
+  // between the empty state, the board and the manual screen, because a load
+  // that settles can cause one (#42) or happen behind one. Both screens put it
+  // straight under the same root <div>, and its key is how React knows it for
+  // the same line whatever else stands there. Their <main>s have different
+  // keys, so that nothing else is carried over from one to the other.
+  const statusLine = <p key="status" className="sr-only" role="status">{status}</p>;
+
   if (screen === "manual") {
     return (
-      // The whole screen is the form, so the container itself is the landmark.
-      <main style={styles.container}>
-        <div style={styles.header}>
-          <h1 id="manual-heading" style={styles.title}>Enter 16 Words</h1>
-          <p id="manual-subtitle" style={styles.subtitle}>One per line, or comma-separated</p>
-        </div>
-        <textarea
-          style={styles.textarea}
-          rows={10}
-          placeholder={"CHEESE\nMAGIC WAND\nSOCKET\nDONKEY\nGREEN CHEESE\nECLIPSE\nTHIMBLE\nEASY ANSWER\nTIDE\nPANACEA\nBOOT\nWEREWOLF\nPLAYING CARD\nIRON\nTOP HAT\nSILVER BULLET"}
-          value={manualText}
-          onChange={(e) => { setManualText(e.target.value); setManualError(null); }}
-          // The heading names the field and the subtitle states its format;
-          // the count error joins the description only while it exists.
-          aria-labelledby="manual-heading"
-          aria-describedby={manualError ? "manual-subtitle manual-error" : "manual-subtitle"}
-          aria-invalid={Boolean(manualError)}
-          autoFocus
-        />
-        <div style={styles.btnRow}>
-          <button
-            className="btn btn-secondary"
-            style={styles.btnSecondary}
-            onClick={() => { setScreen("board"); setManualError(null); }}
-          >
-            Back
-          </button>
-          <button className="btn btn-primary" style={styles.btnPrimary} onClick={() => {
-            const parsed = parseTiles(manualText);
-            if (parsed) {
-              // Typed words replace the single custom board and become the
-              // board on screen. todayLocal() at call time: the stamp is what
-              // ages this board out of the window later.
-              abortInFlight();
-              setStore((s) => setCustom(s, parsed, todayLocal()));
-              landed();
-              setScreen("board");
-            } else {
-              const count = manualText.split(/[,\n]+/).map(w => w.trim()).filter(Boolean).length;
-              setManualError("Found " + count + " words — need exactly 16.");
-            }
-          }}>Load Puzzle</button>
-        </div>
-        {manualError && (
-          <p id="manual-error" role="alert" style={styles.error}>
-            {manualError}
-          </p>
-        )}
-      </main>
+      <div style={styles.container}>
+        {/* The whole screen is the form, so all of it is the landmark. */}
+        <main key="manual">
+          <div style={styles.header}>
+            <h1 id="manual-heading" style={styles.title}>Enter 16 Words</h1>
+            <p id="manual-subtitle" style={styles.subtitle}>One per line, or comma-separated</p>
+          </div>
+          <textarea
+            style={styles.textarea}
+            rows={10}
+            placeholder={"CHEESE\nMAGIC WAND\nSOCKET\nDONKEY\nGREEN CHEESE\nECLIPSE\nTHIMBLE\nEASY ANSWER\nTIDE\nPANACEA\nBOOT\nWEREWOLF\nPLAYING CARD\nIRON\nTOP HAT\nSILVER BULLET"}
+            value={manualText}
+            onChange={(e) => { setManualText(e.target.value); setManualError(null); }}
+            // The heading names the field and the subtitle states its format;
+            // the count error joins the description only while it exists.
+            aria-labelledby="manual-heading"
+            aria-describedby={manualError ? "manual-subtitle manual-error" : "manual-subtitle"}
+            aria-invalid={Boolean(manualError)}
+            autoFocus
+          />
+          <div style={styles.btnRow}>
+            <button
+              className="btn btn-secondary"
+              style={styles.btnSecondary}
+              onClick={() => { setScreen("board"); setManualError(null); }}
+            >
+              Back
+            </button>
+            <button className="btn btn-primary" style={styles.btnPrimary} onClick={() => {
+              const parsed = parseTiles(manualText);
+              if (parsed) {
+                // Typed words replace the single custom board and become the
+                // board on screen. todayLocal() at call time: the stamp is what
+                // ages this board out of the window later.
+                abortInFlight();
+                setStore((s) => setCustom(s, parsed, todayLocal()));
+                landed();
+                setScreen("board");
+              } else {
+                const count = manualText.split(/[,\n]+/).map(w => w.trim()).filter(Boolean).length;
+                setManualError("Found " + count + " words — need exactly 16.");
+              }
+            }}>Load Puzzle</button>
+          </div>
+          {manualError && (
+            <p id="manual-error" role="alert" style={styles.error}>
+              {manualError}
+            </p>
+          )}
+        </main>
+        {statusLine}
+      </div>
     );
   }
-
-  const loadingDay = fetchingKey ? possessiveDay(fetchingKey, today) : null;
 
   return (
     <div style={styles.container}>
@@ -1168,7 +1183,7 @@ export default function ConnectionsOrganizer() {
 
       {/* The board and everything that acts on it. The footer and the
           two sheets sit outside the landmark. */}
-      <main>
+      <main key="board">
         {/* The board is the whole app, so its name lives in the document title
             and here for assistive tech rather than taking up a header row. */}
         <h1 className="sr-only">Connections Sorter</h1>
@@ -1241,10 +1256,10 @@ export default function ConnectionsOrganizer() {
             no board on screen the same failure renders inside the empty state
             below instead. Not a live region itself: it arrives already
             populated, which is exactly the case a live region doesn't announce
-            — the standing sr-only status below speaks it instead. */}
+            — statusLine speaks it instead. */}
         {board && loadError && (
           <div ref={noticeRef} className="notice" style={styles.notice}>
-            <span>{loadError.message}</span>
+            <span>{loadFailure(load, today)}</span>
             {/* aria-disabled rather than disabled while a load runs, so a
                 keyboard press keeps its focus here (see
                 .ghost-btn[aria-disabled="true"] in index.css, which also
@@ -1584,17 +1599,25 @@ export default function ConnectionsOrganizer() {
           // grid so the header doesn't jump when the words arrive.
           <div style={styles.emptyWrap}>
             {/* A retry from here puts the spinner back, so the failure message
-                never sits above a button that looks like it did nothing. */}
+                never sits above a button that looks like it did nothing. The
+                line shows what statusLine speaks and isn't a live region
+                itself, since it goes when a board lands. So a screen reader
+                browsing the page meets the message twice, as it does the
+                notice's: better that than hiding the words on screen from
+                it. */}
             {loadError && !fetchingKey ? (
               <>
-                <p style={styles.emptyText} role="status">{loadError.message}.</p>
+                <p style={styles.emptyText}>{status}</p>
                 {/* The spinner replaces this button the moment the load
                     starts, taking focus with it to <body>, so hand focus to
                     More first (#32). Unconditionally: the press always comes
-                    from here, and Safari doesn't focus a clicked button. */}
+                    from here, and Safari doesn't focus a clicked button.
+                    The date is read at the press, not taken from `today`: in a
+                    tab nobody has left since midnight, that's still
+                    yesterday. */}
                 <button
                   className="btn small-btn"
-                  onClick={() => { moreBtnRef.current?.focus(); loadDay(loadError.key); }}
+                  onClick={() => { moreBtnRef.current?.focus(); loadDay(retryKey(load, todayLocal())); }}
                 >
                   Retry
                 </button>
@@ -1608,9 +1631,7 @@ export default function ConnectionsOrganizer() {
             ) : (
               <>
                 <div className="spinner" aria-hidden="true" />
-                <p style={styles.emptyText} role="status">
-                  Loading {loadingDay ?? "today's"} puzzle…
-                </p>
+                <p style={styles.emptyText}>{status}</p>
               </>
             )}
           </div>
@@ -1620,32 +1641,12 @@ export default function ConnectionsOrganizer() {
             words look fused, but nothing in the markup says so. */}
         {board && <span id="locked-tile-note" hidden>Moves the whole row</span>}
 
-        {/* The whole spoken account of a day switch, from one element that is
-            always mounted: a live region has to be in the DOM before its text
-            arrives, or the arrival isn't announced. It alternates
-            loading → error → loading, so a retry that fails again still reads
-            as a change (the text flips to "Loading…" first) rather than an
-            unchanged string. The visible cues it stands in for are both
-            silent: the segment spinner is aria-hidden and the notice arrives
-            pre-populated. The board-less state has its own visible
-            role="status", so this element exists only while a board does and
-            the two can't double up. */}
-        {board && (
-          <p className="sr-only" role="status">
-            {loadingDay
-              ? `Loading ${loadingDay} puzzle…`
-              : loadError
-                ? loadError.message
-                : ""}
-          </p>
-        )}
-
-        {/* Always rendered, for the same reason: the hint flips to the swap
+        {/* Always rendered, like statusLine: the hint flips to the swap
             instruction the moment a tile is picked up, and that flip is only
             announced if the region was already there. It also speaks a swap,
             ahead of the resting instruction (which a tap swap flips back to,
             a tile drag leaves in place and a row drag swaps for its own until
-            it's let go), rather than the status above: that
+            it's let go), rather than statusLine: that
             one carries a failed load for as long as the notice shows, so a
             swap there would either have to wait for the failure to clear or
             read the failure out again with it. Atomic so the two sentences
@@ -1686,6 +1687,7 @@ export default function ConnectionsOrganizer() {
           )}
         </p>
       </main>
+      {statusLine}
 
       <footer style={styles.footer}>
         Connections Sorter is an independent helper, not affiliated with The New

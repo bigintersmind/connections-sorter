@@ -13,6 +13,10 @@
 //   4. Races: a load that has been replaced, by another day or by typed words,
 //      goes quietly. No error, no late words, and the newer one's spinner left
 //      alone.
+//   5. What is said: one line tells a screen reader how each load the player
+//      started turned out, and a failure names the day its Retry will open, on
+//      either side of midnight.
+//   6. Focus: it never falls off a control that a load or a new date removes.
 //
 // Everything goes through the page, as a player would: press a button, read the
 // screen, look at what was requested. The app's own modules are all real. Only
@@ -160,14 +164,14 @@ const openDay = () =>
 // is nothing else to find it by.
 const isLoading = (label) => day(label).querySelector(".seg-spin") !== null;
 
-// The words on the board in order, or null when there is no board. A row's
-// first button is its lock line and the other four are its tiles.
-function board() {
-  if (!queryRow("Yellow")) return null;
-  return ROWS.flatMap((name) =>
-    within(queryRow(name)).getAllByRole("button").slice(1).map((tile) => tile.textContent),
-  );
-}
+// The sixteen tiles in order. A row's first button is its lock line and the
+// other four are its tiles.
+const tiles = () =>
+  ROWS.flatMap((name) => within(queryRow(name)).getAllByRole("button").slice(1));
+// The words on them, or null when there is no board.
+const board = () => (queryRow("Yellow") ? tiles().map((tile) => tile.textContent) : null);
+
+const more = () => screen.getByRole("button", { name: "More options" });
 
 // A failed load shows a message and a Retry: in place of the board when there
 // is none, and in a notice above it when there is. The message may be on the
@@ -175,6 +179,10 @@ function board() {
 const queryRetry = () => screen.queryByRole("button", { name: "Retry" });
 const saysItFailed = (whose) =>
   screen.queryAllByText(new RegExp(`Couldn't load ${whose} puzzle`)).length > 0;
+// The line a screen reader hears about loads. It speaks when its text changes,
+// and only if it was already there, so a test takes hold of it once, first, and
+// goes on reading that same element.
+const statusLine = () => screen.getByRole("status");
 
 // ---- playing -------------------------------------------------------------
 
@@ -185,6 +193,17 @@ async function swap(wordA, wordB) {
   await press(screen.getByRole("button", { name: wordA }));
   await press(screen.getByRole("button", { name: wordB }));
   await wait(200);
+}
+
+// Let the date change, then come back to the tab, which is when the app looks.
+async function returnOn(date) {
+  setClock(date);
+  await run(() => fireEvent.focus(window));
+}
+
+async function openManualEntry() {
+  await press(more());
+  await press(screen.getByRole("button", { name: "Enter words manually" }));
 }
 
 // Type words into the manual-entry screen, which must be open, and load them.
@@ -488,8 +507,7 @@ describe("typed words", () => {
   it("stay on screen when the request they replaced is answered", async () => {
     await openApp();
     requests[0].outrunAbort();
-    await press(screen.getByRole("button", { name: "More options" }));
-    await press(screen.getByRole("button", { name: "Enter words manually" }));
+    await openManualEntry();
     await loadTyped(TYPED);
     expect(board()).toEqual(TYPED);
 
@@ -545,5 +563,199 @@ describe("Retry", () => {
     await requests[2].answer();
     expect(openDay()).toBe("Today");
     expect(board()).toEqual(wordsFor(TOMORROW));
+  });
+});
+
+describe("what is said about a load", () => {
+  it("is every step of a failed launch and its Retry", async () => {
+    await openApp();
+    const line = statusLine();
+    expect(line.textContent).toBe("Loading today's puzzle…");
+    await requests[0].drop();
+    expect(line.textContent).toBe("Couldn't load today's puzzle.");
+    await press(queryRetry());
+    expect(line.textContent).toBe("Loading today's puzzle…");
+    await requests[1].answer();
+    expect(line.textContent).toBe("Loaded today's puzzle.");
+  });
+
+  it("is that a fetched day has loaded, and nothing for the launch or a saved day", async () => {
+    await openOnToday();
+    const line = statusLine();
+    expect(line.textContent).toBe("");
+    await press(day("Yesterday"));
+    await requests[1].answer();
+    expect(line.textContent).toBe("Loaded yesterday's puzzle.");
+    await press(day("Today"));
+    expect(line.textContent).toBe("");
+  });
+
+  it("is only the latest: dismissing a failure doesn't bring back an old success", async () => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await requests[1].answer();
+    await press(day("Mon"));
+    await requests[2].drop();
+    expect(line.textContent).toBe("Couldn't load Monday's puzzle.");
+    await press(screen.getByRole("button", { name: "Dismiss" }));
+    expect(line.textContent).toBe("");
+  });
+
+  // The line is worded from the date, so left alone it would change to "Loaded
+  // Tuesday's puzzle." and be read out again.
+  it("isn't repeated when the date moves on", async () => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await requests[1].answer();
+    await returnOn(TOMORROW);
+    expect(line.textContent).toBe("");
+  });
+
+  it("is said behind the manual-entry screen too, and not again on the way back", async () => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await openManualEntry();
+    await requests[1].answer();
+    expect(line.textContent).toBe("Loaded yesterday's puzzle.");
+    await press(screen.getByRole("button", { name: "Back" }));
+    expect(statusLine()).toBe(line);
+  });
+});
+
+describe("a failure left up over midnight", () => {
+  it("names its day as the switcher does now, and Retry opens that day", async () => {
+    await openOnToday();
+    await press(day("Yesterday"));
+    await requests[1].drop();
+    await returnOn(TOMORROW);
+    expect(saysItFailed("Tuesday's")).toBe(true);
+    expect(saysItFailed("yesterday's")).toBe(false);
+    await press(queryRetry());
+    expect(datesAsked()).toEqual([TODAY, YESTERDAY, YESTERDAY]);
+  });
+
+  it.each([
+    ["who came back to the tab", returnOn],
+    ["who never left it", setClock],
+  ])("is still about today's puzzle for a player with no board %s", async (_, midnight) => {
+    await openApp();
+    await requests[0].drop();
+    await midnight(TOMORROW);
+    expect(saysItFailed("today's")).toBe(true);
+    await press(queryRetry());
+    expect(datesAsked()).toEqual([TODAY, TOMORROW]);
+  });
+});
+
+describe("focus", () => {
+  const focused = () => document.activeElement;
+
+  it("isn't moved when the app opens", async () => {
+    await openApp();
+    expect(focused()).toBe(document.body);
+    await requests[0].answer();
+    expect(focused()).toBe(document.body);
+  });
+
+  it.each([
+    ["tile", () => tiles()[5]],
+    ["lock line", () => lockLine("Blue")],
+  ])("keeps its place when a fetched day replaces the %s it was on", async (_, find) => {
+    await openOnToday();
+    await press(day("Yesterday"));
+    const before = find();
+    before.focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await requests[1].answer();
+    expect(board()).toEqual(wordsFor(YESTERDAY));
+    expect(before.isConnected).toBe(false);
+    expect(focused()).toBe(find());
+    // The page may be scrolled, and the player didn't ask for it to move.
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  });
+
+  it.each([
+    ["the day pressed", () => day("Yesterday")],
+    ["another day", () => day("Today")],
+    ["More", more],
+  ])("stays on %s when a fetched day lands", async (_, find) => {
+    await openOnToday();
+    await press(day("Yesterday"));
+    const control = find();
+    control.focus();
+    await requests[1].answer();
+    expect(focused()).toBe(control);
+  });
+
+  it.each([
+    ["who came back to the tab", () => returnOn(TOMORROW)],
+    ["who pressed it", () => (setClock(TOMORROW), press(day("Mon")))],
+  ])("goes to the day now in its place, for a player %s, when midnight takes the one it was on", async (_, midnight) => {
+    await openOnToday();
+    day("Mon").focus();
+    await midnight();
+    expect(focused()).toBe(day("Tue"));
+    expect(datesAsked()).toEqual([TODAY]);
+  });
+
+  it("stays first in the switcher when the date goes back a day", async () => {
+    // A flight east over the date line, Sydney to Los Angeles.
+    await openOnToday();
+    const wednesday = day("Today");
+    wednesday.focus();
+    await returnOn(YESTERDAY);
+    expect(wednesday.isConnected).toBe(false);
+    expect(focused()).toBe(day("Today"));
+  });
+
+  it("follows typed words to the day they turn out to belong to", async () => {
+    await openApp();
+    await requests[0].drop();
+    await openManualEntry();
+    await loadTyped(wordsFor(YESTERDAY));
+    await press(day("Yesterday"));
+    day("Custom").focus();
+    await requests[1].answer();
+    expect(focused()).toBe(day("Yesterday"));
+  });
+
+  // Pressed without being focused first, as in Safari, where a click doesn't
+  // focus a button. So nothing here has focus to pass on, and each of these has
+  // to hand it over for itself (#32).
+  it.each([
+    ["Retry, once its day lands", async () => {
+      await openOnToday();
+      await press(day("Yesterday"));
+      await requests[1].drop();
+      await press(queryRetry());
+      await requests[2].answer();
+    }],
+    ["Dismiss", async () => {
+      await openOnToday();
+      await press(day("Yesterday"));
+      await requests[1].drop();
+      await press(screen.getByRole("button", { name: "Dismiss" }));
+    }],
+    ["Retry with no board", async () => {
+      await openApp();
+      await requests[0].drop();
+      await press(queryRetry());
+    }],
+    ["Back", async () => {
+      await openOnToday();
+      await openManualEntry();
+      await press(screen.getByRole("button", { name: "Back" }));
+    }],
+    ["Load Puzzle", async () => {
+      await openOnToday();
+      await openManualEntry();
+      await loadTyped(wordsFor(MONDAY));
+    }],
+  ])("goes to More from %s, which removes itself", async (_, pressIt) => {
+    await pressIt();
+    expect(focused()).toBe(more());
   });
 });
