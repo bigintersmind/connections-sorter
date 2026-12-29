@@ -7,9 +7,9 @@
 //
 //   1. Switching days is lossless in both directions: each day keeps its own
 //      tiles and locks, and nothing but the player ever overwrites a board.
-//   2. The launch rule is one sentence — same ET day resumes the board the
-//      player was on, a new ET day opens Today — and the ET day boundary
-//      (including across DST) is what flips it, never the UTC one.
+//   2. The launch rule is one sentence — same day resumes the board the
+//      player was on, a new day opens Today — and the player's own midnight
+//      (including across DST) is what flips it, never Eastern's or UTC's.
 //   3. Migration from either older save shape keeps the player's progress:
 //      every board that can be placed arrives with its tiles and locks,
 //      under its date or as Custom.
@@ -20,10 +20,10 @@
 //      so the outage fallback and pre-metadata saves have a way home.
 //
 // Pure module, plain Node — no jsdom, mirroring worker/puzzle.test.js. Dates
-// are fixed ISO strings; the only clock reads go through todayET(now).
+// are fixed ISO strings; the only clock reads go through todayLocal(now).
 
-import { describe, expect, it } from "vitest";
-import { todayET as sharedTodayET } from "../shared/puzzleDates.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { todayLocal as sharedTodayLocal } from "../shared/puzzleDates.js";
 import {
   CUSTOM_KEY,
   STORE_VERSION,
@@ -38,16 +38,19 @@ import {
   serializeStore,
   setCustom,
   switcherEntries,
-  todayET,
+  todayLocal,
   updateActive,
 } from "./savedPuzzle.js";
 
 // A Sunday, so the three switcher days span a weekend: Sun 16th, Sat 15th,
-// Fri 14th. TOO_OLD is the first day outside the window.
+// Fri 14th. TOO_OLD and TOO_NEW are the first days pruning drops on each side;
+// TOMORROW isn't in the switcher yet, but its board is kept.
 const TODAY = "2026-08-16";
 const YESTERDAY = "2026-08-15";
 const DAY_BEFORE = "2026-08-14";
 const TOO_OLD = "2026-08-13";
+const TOMORROW = "2026-08-17";
+const TOO_NEW = "2026-08-18";
 
 // 16 distinct words, the way every real save has them: normalized uppercase.
 const TILES = Array.from({ length: 16 }, (_, i) => `WORD${i}`);
@@ -448,9 +451,21 @@ describe("pruneStore", () => {
     expect(Object.keys(store.boards).sort()).toEqual([DAY_BEFORE, YESTERDAY, TODAY]);
   });
 
-  it("drops a daily board dated after today (client clock skew)", () => {
-    const tomorrow = "2026-08-17";
-    const store = pruneStore(storeOf({ [tomorrow]: daily(tomorrow) }, tomorrow, TODAY), TODAY);
+  it("keeps tomorrow's board through a day the local date went back", () => {
+    // Started in Sydney on the 17th, then opened after landing in Los Angeles,
+    // where it's still the 16th. The board is hours from being Today again.
+    const progress = played({ date: TOMORROW });
+    const store = pruneStore(storeOf({ [TOMORROW]: progress }, TOMORROW, TOMORROW), TODAY);
+    expect(store.boards[TOMORROW]).toEqual(progress);
+    // It isn't offered early, and the app opens on the day it is here...
+    expect(switcherEntries(store, TODAY).map((e) => e.key)).toEqual([TODAY, YESTERDAY, DAY_BEFORE]);
+    expect(decideLaunch(store, TODAY)).toBe("fetch-today");
+    // ...then it's waiting, progress and all, when its day comes round.
+    expect(switcherEntries(store, TOMORROW)[0]).toMatchObject({ key: TOMORROW, lockedCount: 2 });
+  });
+
+  it("drops a daily board dated past tomorrow (a clock that was wrong)", () => {
+    const store = pruneStore(storeOf({ [TOO_NEW]: daily(TOO_NEW) }, TOO_NEW, TODAY), TODAY);
     expect(store.boards).toEqual({});
   });
 
@@ -481,12 +496,14 @@ describe("pruneStore", () => {
 // ---- decideLaunch --------------------------------------------------------
 
 describe("decideLaunch", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("opens Today when there is no save", () => {
     expect(decideLaunch(null, TODAY)).toBe("fetch-today");
     expect(decideLaunch(emptyStore(), TODAY)).toBe("fetch-today");
   });
 
-  it("resumes the board the player was on earlier the same ET day", () => {
+  it("resumes the board the player was on earlier the same day", () => {
     expect(decideLaunch(storeOf({ [TODAY]: daily(TODAY) }, TODAY, TODAY), TODAY)).toBe("resume");
     // Including a past day's board — if they switched to it today, that's
     // where they were, and reopening it is not a stale landing.
@@ -498,7 +515,7 @@ describe("decideLaunch", () => {
     );
   });
 
-  it("opens Today on a new ET day, whatever the board was", () => {
+  it("opens Today on a new day, whatever the board was", () => {
     expect(decideLaunch(storeOf({ [YESTERDAY]: daily(YESTERDAY) }, YESTERDAY, YESTERDAY), TODAY)).toBe(
       "fetch-today",
     );
@@ -520,25 +537,29 @@ describe("decideLaunch", () => {
     );
   });
 
-  it("flips at midnight Eastern, not midnight UTC", () => {
-    // Stamped at 20:00 ET on Jan 14 (01:00 UTC Jan 15). The UTC day has
-    // already turned over; the ET one hasn't, so the board still resumes.
-    const stamped = todayET(new Date("2026-01-15T01:00:00Z"));
+  it("flips at the player's own midnight, not Eastern's or UTC's", () => {
+    // Stamped at 15:00 in Los Angeles on Jan 14. The UTC day turns over an hour
+    // later and the Eastern one at 21:00, and neither ends this player's day.
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const stamped = todayLocal(new Date("2026-01-14T23:00:00Z"));
     const store = storeOf({ [stamped]: daily(stamped) }, stamped, stamped);
     expect(stamped).toBe("2026-01-14");
-    expect(decideLaunch(store, todayET(new Date("2026-01-15T04:59:00Z")))).toBe("resume");
-    expect(decideLaunch(store, todayET(new Date("2026-01-15T05:00:00Z")))).toBe("fetch-today");
+    expect(decideLaunch(store, todayLocal(new Date("2026-01-15T00:00:00Z")))).toBe("resume");
+    expect(decideLaunch(store, todayLocal(new Date("2026-01-15T05:00:00Z")))).toBe("resume");
+    expect(decideLaunch(store, todayLocal(new Date("2026-01-15T07:59:00Z")))).toBe("resume");
+    expect(decideLaunch(store, todayLocal(new Date("2026-01-15T08:00:00Z")))).toBe("fetch-today");
   });
 
-  it("follows the ET boundary as it shifts across spring-forward", () => {
+  it("follows that midnight as it shifts across spring-forward", () => {
     // Stamped mid-morning on 2026-03-08, the day US DST begins. That night's
-    // ET midnight is 04:00 UTC (EDT), an hour earlier in UTC than the
-    // previous one — the decision must track the zone, not a fixed offset.
-    const stamped = todayET(new Date("2026-03-08T14:00:00Z"));
+    // midnight in Los Angeles is 07:00 UTC (PDT), an hour earlier in UTC than
+    // the previous one — the decision must track the zone, not a fixed offset.
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const stamped = todayLocal(new Date("2026-03-08T17:00:00Z"));
     const store = storeOf({ [stamped]: daily(stamped) }, stamped, stamped);
     expect(stamped).toBe("2026-03-08");
-    expect(decideLaunch(store, todayET(new Date("2026-03-09T03:59:00Z")))).toBe("resume");
-    expect(decideLaunch(store, todayET(new Date("2026-03-09T04:00:00Z")))).toBe("fetch-today");
+    expect(decideLaunch(store, todayLocal(new Date("2026-03-09T06:59:00Z")))).toBe("resume");
+    expect(decideLaunch(store, todayLocal(new Date("2026-03-09T07:00:00Z")))).toBe("fetch-today");
   });
 });
 
@@ -911,12 +932,13 @@ describe("sameWordSet", () => {
   });
 });
 
-// ---- todayET -------------------------------------------------------------
+// ---- todayLocal ----------------------------------------------------------
 
-describe("todayET", () => {
+describe("todayLocal", () => {
   it("is the shared implementation, re-exported for app convenience", () => {
-    // Behavior (ET rollover, DST) is tested in shared/puzzleDates.test.js;
-    // what matters here is that the client and the Worker can't drift.
-    expect(todayET).toBe(sharedTodayET);
+    // Behavior (time zones, DST) is tested in shared/puzzleDates.test.js, and
+    // that the Worker serves whatever it returns in worker/puzzle.test.js;
+    // what matters here is that the client reads that same one.
+    expect(todayLocal).toBe(sharedTodayLocal);
   });
 });

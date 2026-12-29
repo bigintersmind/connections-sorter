@@ -11,9 +11,9 @@
 // category titles and groupings so the puzzle's answer key never leaves the
 // server. The app stays a word loader, not a solver/answer site.
 
-import { earliestAllowedDate, isIsoDate, todayET } from "../shared/puzzleDates.js";
+import { earliestAllowedDate, isIsoDate, todayET, todayRange } from "../shared/puzzleDates.js";
 
-// The launch date, the window size, and the ET/DST date math live in
+// The launch date, the window size, and the date math live in
 // shared/puzzleDates.js so the client's day switcher and this gate can't
 // drift. Re-exported here because worker/index.js, vite.config.js and this
 // module's tests have always sourced them from "the puzzle module".
@@ -31,16 +31,22 @@ export class PuzzleError extends Error {
   }
 }
 
-// Resolve + validate a requested date against the allowed window. Returns
-// { date } on success or { error } describing the rejection. The server is the
-// source of truth here so a hand-crafted URL can't turn the proxy into an
-// archive scraper.
+// Resolve + validate a requested date. Returns { date } on success or { error }
+// describing the rejection. The server is the source of truth here so a
+// hand-crafted URL can't turn the proxy into an archive scraper.
+//
+// "Today" is the player's own calendar day (see todayLocal), which the server
+// can't see, so it accepts any date that is today somewhere on Earth, and that
+// day's window behind it. The gate is therefore a day or two wider than any one
+// player's switcher, and still tight at both ends: a puzzle is never served
+// before its day has begun somewhere, which is when NYT's own game first shows
+// it, and only the last few days are reachable at all.
 export function resolvePuzzleDate(requested, now = new Date()) {
-  const today = todayET(now);
-  if (requested == null || requested === "") return { date: today };
+  if (requested == null || requested === "") return { date: todayET(now) };
   if (!isIsoDate(requested)) return { error: "bad_date" };
-  if (requested > today) return { error: "future" };
-  if (requested < earliestAllowedDate(today)) return { error: "out_of_range" };
+  const { earliest, latest } = todayRange(now);
+  if (requested > latest) return { error: "future" };
+  if (requested < earliestAllowedDate(earliest)) return { error: "out_of_range" };
   return { date: requested };
 }
 

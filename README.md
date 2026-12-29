@@ -8,7 +8,7 @@ It does **not** check answers, save scores, or replay the official game. Bring y
 
 ## Use it
 
-The app opens straight onto today's puzzle — the words load automatically, no setup. A switcher in the board header offers Today, Yesterday, and the day before; each day keeps its own progress, so switching between them is one tap and never costs you anything.
+The app opens straight onto today's puzzle — the words load automatically, no setup. Today goes by your device's clock, so a new puzzle arrives at your own midnight wherever you are, the same as in the official game. A switcher in the board header offers Today, Yesterday, and the day before; each day keeps its own progress, so switching between them is one tap and never costs you anything.
 
 On the board:
 

@@ -15,17 +15,24 @@
 // Date arithmetic and the window size come from shared/puzzleDates.js, the
 // same module the Worker's date gate uses.
 //
-// `activeDate` is the ET date the active board was *activated* on (switched to
-// or created), never "last touched". The launch rule is "same ET day → resume,
-// new ET day → open Today"; under a last-touched stamp, a player who poked at
-// Friday's board on Saturday would be resumed onto Friday's board on Sunday —
-// exactly the stale-board landing this store exists to prevent.
+// Every "today" here is the player's own calendar day (todayLocal), as it is in
+// NYT's game. `activeDate` is the day the active board was *activated* on
+// (switched to or created), never "last touched". The launch rule is "same day
+// → resume, new day → open Today"; under a last-touched stamp, a player who
+// poked at Friday's board on Saturday would be resumed onto Friday's board on
+// Sunday — exactly the stale-board landing this store exists to prevent.
 
-import { earliestAllowedDate, isIsoDate, todayET, windowDates } from "../shared/puzzleDates.js";
+import {
+  addDays,
+  earliestAllowedDate,
+  isIsoDate,
+  todayLocal,
+  windowDates,
+} from "../shared/puzzleDates.js";
 
 // Re-exported so app code has one import for "everything about the saved
-// board", and so there stays exactly one todayET implementation.
-export { todayET };
+// board", and so there stays exactly one todayLocal implementation.
+export { todayLocal };
 
 export const STORE_VERSION = 2;
 
@@ -89,17 +96,22 @@ export function serializeStore(store) {
 
 // Drop everything outside the loadable window: daily boards older than the
 // floor (they're no longer reachable from the switcher, so they'd be dead
-// weight the player can't see) and daily boards dated after today (client
-// clock skew). Custom boards age out by the date they were entered. A dropped
-// active board leaves nothing on screen, so the launch rule falls back to
-// opening Today.
+// weight the player can't see) and daily boards dated past tomorrow (saved
+// under a wrong clock). Tomorrow's own board is kept, though the switcher won't
+// offer it until its day comes: the local date goes back a day when the player
+// flies west, and dropping that board would throw away a puzzle they had
+// already started. Saves from before the app followed the player's clock hold
+// one too, written after midnight Eastern by anyone west of it. Custom boards
+// age out by the date they were entered. A dropped active board leaves nothing
+// on screen, so the launch rule falls back to opening Today.
 export function pruneStore(store, todayISO) {
   const earliest = earliestAllowedDate(todayISO);
+  const latest = addDays(todayISO, 1);
   const boards = {};
   for (const [key, board] of Object.entries(store.boards)) {
     if (key === CUSTOM_KEY) {
       if (board.date < earliest) continue;
-    } else if (key < earliest || key > todayISO) {
+    } else if (key < earliest || key > latest) {
       continue;
     }
     boards[key] = board;
@@ -114,10 +126,10 @@ export function pruneStore(store, todayISO) {
 }
 
 // What the app should do at page load:
-//   "resume"      — the board the player was last on, on this same ET day.
+//   "resume"      — the board the player was last on, on this same day.
 //   "fetch-today" — everything else: no save, a board from a previous day, or
 //                   an active key whose board didn't survive pruning.
-// One rule, no exemptions: a new ET day always opens Today, and the previous
+// One rule, no exemptions: a new day always opens Today, and the previous
 // day's board is still one tap away in the switcher rather than being
 // something the app has to reason about.
 export function decideLaunch(store, todayISO) {
@@ -164,7 +176,7 @@ export function placeFetched(store, { date, words }, todayISO) {
 }
 
 // Create or replace the custom board from typed words and switch to it. It is
-// stamped with today's ET date, which is what ages it out of the window later
+// stamped with today's date, which is what ages it out of the window later
 // — a typed board is not tied to any puzzle date, so its own age is all we
 // have to expire it by.
 export function setCustom(store, words, todayISO) {
@@ -310,7 +322,7 @@ function normalizeStore(data) {
 // corrupt locks reset to none and an unrecognized source becomes "unknown",
 // and any other field (a pre-#27 board's `labels`) is left behind. The key
 // decides the rest: a daily board takes its date FROM its key (the two can
-// never drift), while the custom board carries the ET date it was typed on,
+// never drift), while the custom board carries the date it was typed on,
 // which is the only thing that can age it out — a custom board without one
 // would live forever, so it's rejected.
 function normalizeBoard(key, b) {

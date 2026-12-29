@@ -4,9 +4,9 @@
 // (src/savedPuzzle.js), and it used to exist as two hand-mirrored copies. The
 // contracts locked down here are the ones a drift would break silently:
 //
-//   1. "Today" is the ET calendar day, not the UTC one — a puzzle rolls over
-//      at midnight Eastern, so a UTC read serves yesterday's board to anyone
-//      west of Greenwich for part of the evening.
+//   1. "Today" is the player's own calendar day, as it is in NYT's game — not
+//      Eastern's, which shows a player in Sydney yesterday's puzzle for most of
+//      the day and one in Los Angeles tomorrow's every evening, and not UTC's.
 //   2. Date arithmetic is UTC-based and therefore DST-proof: adding a day
 //      across spring-forward must land on the next calendar day, not the same
 //      one 23 hours later.
@@ -15,7 +15,7 @@
 //
 // Pure module, plain Node — no jsdom, mirroring worker/puzzle.test.js.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ISO_DATE,
   PUZZLE_LAUNCH_DATE,
@@ -24,8 +24,18 @@ import {
   earliestAllowedDate,
   isIsoDate,
   todayET,
+  todayLocal,
+  todayRange,
   windowDates,
 } from "./puzzleDates.js";
+
+// Node re-reads TZ whenever it's assigned, so stubbing it moves this process's
+// local clock: the closest a plain-Node test gets to a player's device.
+afterEach(() => vi.unstubAllEnvs());
+const inZone = (timeZone, read) => {
+  vi.stubEnv("TZ", timeZone);
+  return read();
+};
 
 describe("window constants", () => {
   // Pinned because the boundary tests below assume these exact values, and
@@ -62,6 +72,56 @@ describe("isIsoDate", () => {
     // are what reject "2026-13-40", and they do it by string comparison.
     expect(isIsoDate("2026-13-40")).toBe(true);
     expect(ISO_DATE.test("2026-13-40")).toBe(true);
+  });
+});
+
+describe("todayLocal", () => {
+  it("is the calendar day on the player's own clock, wherever they are", () => {
+    // One instant, mid-morning on the 29th in New York. A player in Sydney is
+    // already on the 30th, and so is the official game in their browser.
+    const now = new Date("2026-12-29T13:52:00Z");
+    expect(inZone("America/New_York", () => todayLocal(now))).toBe("2026-12-29");
+    expect(inZone("Europe/London", () => todayLocal(now))).toBe("2026-12-29");
+    expect(inZone("Australia/Sydney", () => todayLocal(now))).toBe("2026-12-30");
+  });
+
+  it("rolls over at the player's midnight, not Eastern's", () => {
+    // Midnight in Los Angeles is 08:00 UTC, three hours after midnight ET.
+    // Those three hours used to show a Pacific player tomorrow's puzzle.
+    inZone("America/Los_Angeles", () => {
+      expect(todayLocal(new Date("2026-12-30T05:30:00Z"))).toBe("2026-12-29");
+      expect(todayLocal(new Date("2026-12-30T07:59:59Z"))).toBe("2026-12-29");
+      expect(todayLocal(new Date("2026-12-30T08:00:00Z"))).toBe("2026-12-30");
+    });
+  });
+
+  it("moves the rollover instant with the zone's own DST", () => {
+    // London is on GMT until 2026-03-29 01:00 UTC, then BST: that night's
+    // midnight comes at 23:00 UTC. A fixed offset would be an hour out.
+    inZone("Europe/London", () => {
+      expect(todayLocal(new Date("2026-03-28T23:59:00Z"))).toBe("2026-03-28");
+      expect(todayLocal(new Date("2026-03-29T00:00:00Z"))).toBe("2026-03-29");
+      expect(todayLocal(new Date("2026-03-29T22:59:00Z"))).toBe("2026-03-29");
+      expect(todayLocal(new Date("2026-03-29T23:00:00Z"))).toBe("2026-03-30");
+    });
+  });
+
+  it("handles zones that aren't a whole number of hours from UTC", () => {
+    // Midnight in Kolkata (+5:30) is 18:30 UTC; in Kathmandu (+5:45), 18:15.
+    const now = new Date("2026-12-29T18:20:00Z");
+    expect(inZone("Asia/Kolkata", () => todayLocal(now))).toBe("2026-12-29");
+    expect(inZone("Asia/Kathmandu", () => todayLocal(now))).toBe("2026-12-30");
+  });
+});
+
+describe("todayRange", () => {
+  it("spans every date it is today somewhere on Earth", () => {
+    // Two dates for most of the day. Three from 10:00 UTC, when UTC+14 starts
+    // the next one, until 12:00, when UTC-12 leaves the last.
+    const at = (time) => todayRange(new Date(`2026-12-29T${time}Z`));
+    expect(at("09:59:59")).toEqual({ earliest: "2026-12-28", latest: "2026-12-29" });
+    expect(at("10:00:00")).toEqual({ earliest: "2026-12-28", latest: "2026-12-30" });
+    expect(at("12:00:00")).toEqual({ earliest: "2026-12-29", latest: "2026-12-30" });
   });
 });
 

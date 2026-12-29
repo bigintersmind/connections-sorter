@@ -15,9 +15,10 @@
 export const PUZZLE_LAUNCH_DATE = "2023-06-12";
 
 // Loadable window: today plus this many prior days — the three segments the
-// board's day switcher shows. The Worker enforces the same number, so a
-// hand-crafted ?date= can't reach further back than the UI offers. Keeps the
-// feature a "recent puzzles" helper, not a browsable archive.
+// board's day switcher shows. The Worker allows the same number behind the
+// earliest today on Earth (todayRange), so a hand-crafted ?date= can't reach
+// further back than some player's switcher does. Keeps the feature a "recent
+// puzzles" helper, not a browsable archive.
 export const RECENT_WINDOW_DAYS = 2;
 
 // Format-only check (a calendar-impossible "2026-13-40" passes); callers that
@@ -28,10 +29,40 @@ export function isIsoDate(value) {
   return typeof value === "string" && ISO_DATE.test(value);
 }
 
-// Today's puzzle date (YYYY-MM-DD) in America/New_York. NYT daily puzzles roll
-// over at midnight Eastern, and the endpoint's date path is the ET print_date.
-// `now` is the single clock seam in the whole app — injectable for tests, and
-// the reason no other module reads the wall clock.
+// The calendar date (YYYY-MM-DD) at `now` on a clock set `minutes` ahead of UTC.
+function dateAtOffset(now, minutes) {
+  return new Date(now.getTime() + minutes * 60_000).toISOString().slice(0, 10);
+}
+
+// Today's puzzle date for this player: the calendar day on their own device.
+// That is NYT's rule too. Its game formats `new Date()` in local time and asks
+// for that day's file, so a new puzzle arrives at the player's own midnight,
+// and going by anything else (this app went by Eastern until December 2026)
+// puts "Today" on a different puzzle from the official game for part of every
+// day outside that zone: 16 hours in Sydney, 3 in Los Angeles.
+//
+// Client only. The Worker's clock runs in UTC and can't know the player's
+// zone; it accepts a range instead.
+//
+// The `now` parameters in this module are the only clock reads in the app:
+// injectable for tests, and the reason no other module reads the wall clock.
+export function todayLocal(now = new Date()) {
+  // getTimezoneOffset counts minutes BEHIND UTC: 300 in New York in winter,
+  // -660 in Sydney in summer.
+  return dateAtOffset(now, -now.getTimezoneOffset());
+}
+
+// The earliest and latest dates it is "today" anywhere on Earth, from UTC-12 to
+// UTC+14, the widest offsets in use. This is how the Worker bounds a request
+// without knowing the player's zone: every player's own today falls inside it,
+// and nothing past `latest` has started for anyone.
+export function todayRange(now = new Date()) {
+  return { earliest: dateAtOffset(now, -12 * 60), latest: dateAtOffset(now, 14 * 60) };
+}
+
+// Today's date in America/New_York: what the Worker serves when a request
+// names no date. The app always names one now, but a tab opened before it did
+// asks for Today without, and expects Eastern's.
 export function todayET(now = new Date()) {
   // en-CA formats as YYYY-MM-DD.
   return new Intl.DateTimeFormat("en-CA", {
