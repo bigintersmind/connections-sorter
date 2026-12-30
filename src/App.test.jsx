@@ -14,8 +14,8 @@
 //      goes quietly. No error, no late words, and the newer one's spinner left
 //      alone.
 //   5. What is said: one line tells a screen reader how each load the player
-//      started turned out, and a failure names the day its Retry will open, on
-//      either side of midnight.
+//      started turned out, once no dialog is in the way, and a failure names
+//      the day its Retry will open, on either side of midnight.
 //   6. Focus: it never falls off a control that a load or a new date removes.
 //
 // Everything goes through the page, as a player would: press a button, read the
@@ -62,7 +62,9 @@ HTMLDialogElement.prototype.showModal = function () {
 HTMLDialogElement.prototype.close = function () {
   if (!this.open) return;
   this.open = false;
-  this.dispatchEvent(new Event("close"));
+  // A browser sends this later as well, and by then the dialog may have left
+  // the page.
+  setImmediate(() => this.dispatchEvent(new Event("close")));
 };
 
 // Every request the app has made since it was opened, oldest first. Each waits
@@ -102,17 +104,16 @@ const datesAsked = () => requests.map((request) => request.date);
 
 // ---- driving the page ----------------------------------------------------
 
-// Do something, then let everything it set off finish and render. A load is a
-// chain of promises, so the page is only worth reading once they have all run,
-// which setImmediate (never faked here) waits for.
+// Do something and render it, then let everything it set off finish and render
+// too. A load is a chain of promises, so the page is only worth reading once
+// they have all run, which setImmediate (never faked here) waits for.
 //
 // Use this rather than findBy*, waitFor or user-event: each of those waits on a
 // setTimeout, which is faked, so they would hang.
-const run = (action) =>
-  act(async () => {
-    action();
-    await new Promise((resolve) => setImmediate(resolve));
-  });
+const run = async (action) => {
+  await act(async () => void action());
+  await act(() => new Promise((resolve) => setImmediate(resolve)));
+};
 
 const press = (element) => run(() => fireEvent.click(element));
 const wait = (ms) => run(() => vi.advanceTimersByTime(ms));
@@ -618,10 +619,86 @@ describe("what is said about a load", () => {
     const line = statusLine();
     await press(day("Yesterday"));
     await openManualEntry();
+    await wait(1000);
     await requests[1].answer();
     expect(line.textContent).toBe("Loaded yesterday's puzzle.");
     await press(screen.getByRole("button", { name: "Back" }));
     expect(statusLine()).toBe(line);
+  });
+
+  // An open dialog hides everything behind it from a screen reader, this line
+  // included, so a change made there is never read out (#55). Nor need one be
+  // that comes too soon after the dialog closes. Chrome passes changes on in
+  // batches, up to 350ms apart, and if the line comes back and changes in the
+  // same one, it counts as a new line rather than a change.
+  const TOO_SOON_MS = 350;
+
+  it.each([
+    ["lands", (request) => request.answer(), "Loaded yesterday's puzzle."],
+    ["fails", (request) => request.drop(), "Couldn't load yesterday's puzzle."],
+  ])("waits for the menu to close if a load %s behind it", async (_, settle, outcome) => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await press(more());
+    await settle(requests[1]);
+    expect(line.textContent).toBe("Loading yesterday's puzzle…");
+    await press(screen.getByRole("button", { name: "Cancel" }));
+    await wait(TOO_SOON_MS);
+    expect(line.textContent).toBe("Loading yesterday's puzzle…");
+    await wait(1000);
+    expect(line.textContent).toBe(outcome);
+  });
+
+  it("waits for \"How this works\" to close too, which the menu opens as it goes", async () => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await press(more());
+    await press(screen.getByRole("button", { name: "How this works" }));
+    await requests[1].answer();
+    await wait(1000);
+    expect(line.textContent).toBe("Loading yesterday's puzzle…");
+    await press(screen.getByRole("button", { name: "Close" }));
+    await wait(TOO_SOON_MS);
+    expect(line.textContent).toBe("Loading yesterday's puzzle…");
+    await wait(1000);
+    expect(line.textContent).toBe("Loaded yesterday's puzzle.");
+  });
+
+  it("goes on waiting if the menu is opened again straight away", async () => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await press(more());
+    await requests[1].answer();
+    await press(screen.getByRole("button", { name: "Cancel" }));
+    await press(more());
+    await wait(1000);
+    expect(line.textContent).toBe("Loading yesterday's puzzle…");
+    await press(screen.getByRole("button", { name: "Cancel" }));
+    await wait(1000);
+    expect(line.textContent).toBe("Loaded yesterday's puzzle.");
+  });
+
+  it("stays as it was when the menu closes on nothing new", async () => {
+    await openOnToday();
+    const line = statusLine();
+    await press(day("Yesterday"));
+    await requests[1].answer();
+    await press(more());
+    await press(screen.getByRole("button", { name: "Cancel" }));
+    await wait(1000);
+    expect(line.textContent).toBe("Loaded yesterday's puzzle.");
+  });
+
+  // Only what is spoken has to wait. The page can be seen behind the menu.
+  it("doesn't hold up the message on screen", async () => {
+    await openApp();
+    await press(more());
+    await requests[0].drop();
+    expect(saysItFailed("today's")).toBe(true);
+    expect(statusLine().textContent).toBe("Loading today's puzzle…");
   });
 });
 
