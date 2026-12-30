@@ -209,6 +209,29 @@ function useTheme() {
   return [pref, choose];
 }
 
+// How long the status line keeps its old words once a dialog has closed. Chrome
+// passes changes on to a screen reader in batches, as much as 150ms apart, or
+// 350ms while the page is still loading. Closing the dialog brings the line
+// back, and if its words change in the same batch, Chrome reports a new line
+// rather than a change, which a screen reader needn't read out.
+const STATUS_HOLD_MS = 500;
+
+// What the status line says: `status`, except around a dialog. A modal dialog
+// hides everything behind it from a screen reader, the line included, so words
+// that changed there would never be heard (#55). The line keeps the words it
+// had until a moment after the dialog has closed, and then catches up.
+function useSpokenStatus(status, dialogOpen) {
+  // The words being kept, or null while the line is free to change.
+  const [kept, setKept] = useState(null);
+  if (dialogOpen && kept === null) setKept(status);
+  useEffect(() => {
+    if (dialogOpen || kept === null) return;
+    const timer = setTimeout(() => setKept(null), STATUS_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [dialogOpen, kept]);
+  return kept ?? status;
+}
+
 export default function ConnectionsOrganizer() {
   // The save and the launch decision are taken once, at mount — a re-render
   // after midnight must not re-decide and yank a board mid-play. (A tab left
@@ -321,6 +344,7 @@ export default function ConnectionsOrganizer() {
   const [manualText, setManualText] = useState("");
   const [manualError, setManualError] = useState(null);
   const [overflowOpen, setOverflowOpen] = useState(false);
+  const [howOpen, setHowOpen] = useState(false);
   const [themePref, chooseTheme] = useTheme();
   // Outcome of the last "Share this site" tap that ended on the clipboard
   // path: "copied" | "failed" | null. Shown as the item's hint; cleared
@@ -360,6 +384,7 @@ export default function ConnectionsOrganizer() {
   const entries = switcherEntries(store, today);
   const load = { hasBoard: Boolean(board), fetchingKey, loadError, loadedKey };
   const status = loadStatus(load, today);
+  const spokenStatus = useSpokenStatus(status, overflowOpen || howOpen);
 
   // Shrink-to-fit every tile's font once the board is on screen and whenever
   // the words change. `screen` is a dep so tiles get fit on the way back from
@@ -1118,7 +1143,7 @@ export default function ConnectionsOrganizer() {
   // straight under the same root <div>, and its key is how React knows it for
   // the same line whatever else stands there. Their <main>s have different
   // keys, so that nothing else is carried over from one to the other.
-  const statusLine = <p key="status" className="sr-only" role="status">{status}</p>;
+  const statusLine = <p key="status" className="sr-only" role="status">{spokenStatus}</p>;
 
   if (screen === "manual") {
     return (
@@ -1744,7 +1769,7 @@ export default function ConnectionsOrganizer() {
           </button>
           <button
             className="sheet-item"
-            onClick={() => { closeOverflow(); howRef.current?.showModal(); }}
+            onClick={() => { closeOverflow(); setHowOpen(true); howRef.current?.showModal(); }}
           >
             How this works
           </button>
@@ -1804,6 +1829,7 @@ export default function ConnectionsOrganizer() {
         className="sheet"
         aria-labelledby="how-heading"
         onClick={onDialogClick}
+        onClose={() => setHowOpen(false)}
       >
         <div className="sheet-body sheet-prose">
           <div style={styles.colorDots} aria-hidden="true">
